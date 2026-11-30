@@ -530,9 +530,7 @@ export default async function ShiftPage({ params }: ShiftPageProps) {
           </CardContent>
         </Card>
 
-        <HourlyWageSections
-          hasProduction={(shift.production?.length ?? 0) > 0}
-        />
+        <HourlyWageSections />
         </HourlyWageProvider>
 
         <div className="grid gap-6 md:grid-cols-1">
