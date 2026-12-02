@@ -159,3 +159,92 @@ test("enforceSnapshotSize keeps object shape", () => {
   assert.equal(enforced.period.label, "Липень 2026");
   assert.ok(Array.isArray(enforced.production.topProducts));
 });
+
+test("cost metrics fall back when current period has material but no production", () => {
+  const data: StatisticsPageData = {
+    ...baseData,
+    shifts: [
+      {
+        id: 1,
+        shift_date: "2026-11-10",
+        status: "completed",
+        created_at: "2026-11-10T08:00:00Z",
+        completed_at: "2026-11-10T18:00:00Z",
+        production: [
+          { quantity: 100, product_id: 1 },
+          { quantity: 50, product_id: 2 },
+        ],
+      } as StatisticsPageData["shifts"][number],
+    ],
+    expenses: [
+      {
+        amount: 3000,
+        date: "2026-11-11",
+        category: { name: "З.П. Погодинна" },
+      },
+      {
+        amount: 500,
+        date: "2026-11-11",
+        category: { name: "З/П Завантаження кори" },
+      },
+      {
+        amount: 200,
+        date: "2026-11-12",
+        category: { name: "З/П Підрахунок завантаження" },
+      },
+    ],
+    supplierDeliveries: [
+      {
+        quantity: 200,
+        price_per_unit: 40,
+        created_at: "2026-11-05T10:00:00Z",
+      },
+      {
+        quantity: 1062,
+        price_per_unit: 75,
+        created_at: "2026-12-02T10:00:00Z",
+      },
+    ],
+    trips: [
+      {
+        ...baseData.trips[0],
+        id: "t-nov",
+        trip_date: "2026-11-06",
+        trip_start_date: "2026-11-06",
+        trip_end_date: "2026-11-06",
+        bags_count: 100,
+        total_costs_uah: 3000,
+      },
+      {
+        ...baseData.trips[0],
+        id: "t-dec",
+        trip_date: "2026-12-02",
+        trip_start_date: "2026-12-02",
+        trip_end_date: "2026-12-02",
+        bags_count: 1062,
+        total_costs_uah: 6092,
+      },
+    ],
+  };
+
+  const snapshot = buildAnalyticsSnapshot(data, {
+    periodStart: "2026-12-01",
+    periodEnd: "2026-12-31",
+    periodLabel: "Грудень 2026",
+    monthlyTaxesUah: 0,
+    monthlyElectricityUah: 0,
+    includeManagementSalaryInCost: false,
+  });
+
+  // Без fallback винагорода/З.П. були б 0; з fallback — листопадові значення.
+  assert.equal(
+    snapshot.costPerBag.fixedRewardPerBag,
+    Math.round((850 / 150) * 100) / 100
+  );
+  assert.equal(
+    snapshot.costPerBag.hourlyWagePerBag,
+    Math.round((3700 / 150) * 100) / 100
+  );
+  assert.equal(snapshot.costPerBag.purchaseCostPerBag, 40);
+  assert.equal(snapshot.costPerBag.tripCostPerBag, 30);
+});

@@ -10,6 +10,7 @@ import {
 } from "@/lib/statistics/fixed-overhead";
 import { COST_SHIFT_WAGE_CATEGORY_NAMES } from "@/lib/expenses/constants";
 import { sumProductionRewardMetrics } from "@/lib/statistics/production-reward";
+import { resolveCostMetricsPeriod } from "@/lib/statistics/cost-metrics-period";
 
 /** Обрізання довгих списків у snapshot (етап 4). */
 export const SNAPSHOT_LIMITS = {
@@ -337,21 +338,20 @@ export function buildAnalyticsSnapshot(
     );
   };
 
-  // Якщо за обраний період ще немає закупок або поїздок «Сировина» — беремо попередній.
-  let costStartDay = startDay;
-  let costEndDay = endDay;
-  const hasCostInputs =
-    getAveragePurchaseCostPerBag(startDay, endDay) != null &&
-    getAverageTripCostPerBag(startDay, endDay) != null;
-  if (!hasCostInputs) {
-    const prevHasCostInputs =
-      getAveragePurchaseCostPerBag(prevStart, prevEnd) != null &&
-      getAverageTripCostPerBag(prevStart, prevEnd) != null;
-    if (prevHasCostInputs) {
-      costStartDay = prevStart;
-      costEndDay = prevEnd;
-    }
-  }
+  // Якщо немає закупок/поїздок «Сировина» або випуску (винагорода + З.П. змін) —
+  // беремо попередній діапазон тієї ж довжини.
+  const costMetricsPeriod = resolveCostMetricsPeriod({
+    startDay,
+    endDay,
+    prevStartDay: prevStart,
+    prevEndDay: prevEnd,
+    hasMaterialCosts: (from, to) =>
+      getAveragePurchaseCostPerBag(from, to) != null &&
+      getAverageTripCostPerBag(from, to) != null,
+    hasProduction: (from, to) => sumProduced(from, to) > 0,
+  });
+  const costStartDay = costMetricsPeriod.startDay;
+  const costEndDay = costMetricsPeriod.endDay;
   const costPrevious = previousPeriodRange(costStartDay, costEndDay);
   const costAvgMonthlyProduction = averageMonthlyProductionBags(
     data.shifts,

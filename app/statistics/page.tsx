@@ -56,6 +56,7 @@ import {
   monthlyOverheadPerBag,
 } from "@/lib/statistics/fixed-overhead";
 import { sumProductionRewardMetrics } from "@/lib/statistics/production-reward";
+import { resolveCostMetricsPeriod } from "@/lib/statistics/cost-metrics-period";
 import {
   parseFixedOverheadSettings,
   parseMonthlyOverheadInput,
@@ -829,40 +830,31 @@ function StatisticsPageContent() {
     );
   };
 
-  /** Якщо за обраний період ще немає закупок або поїздок «Сировина» — беремо попередній. */
-  const costMetricsPeriod = useMemo(() => {
-    const startDay = periodStartStr;
-    const endDay = periodEndStr;
-    const hasCostInputs =
-      getAveragePurchaseCostPerBagInRange(startDay, endDay) != null &&
-      getAverageTripCostPerBagInRange(startDay, endDay) != null;
-
-    if (hasCostInputs) {
-      return { startDay, endDay, usedPreviousPeriodFallback: false };
-    }
-
-    const prevStartDay = dateToYYYYMMDD(previousPeriodRange.prevStart);
-    const prevEndDay = dateToYYYYMMDD(previousPeriodRange.prevEnd);
-    const prevHasCostInputs =
-      getAveragePurchaseCostPerBagInRange(prevStartDay, prevEndDay) != null &&
-      getAverageTripCostPerBagInRange(prevStartDay, prevEndDay) != null;
-
-    if (prevHasCostInputs) {
-      return {
-        startDay: prevStartDay,
-        endDay: prevEndDay,
-        usedPreviousPeriodFallback: true,
-      };
-    }
-
-    return { startDay, endDay, usedPreviousPeriodFallback: false };
-  }, [
-    periodStartStr,
-    periodEndStr,
-    previousPeriodRange,
-    supplierDeliveries,
-    trips,
-  ]);
+  /**
+   * Якщо за обраний період немає закупок/поїздок «Сировина» або немає випуску
+   * (винагорода + З.П. змін) — беремо попередній діапазон тієї ж довжини.
+   */
+  const costMetricsPeriod = useMemo(
+    () =>
+      resolveCostMetricsPeriod({
+        startDay: periodStartStr,
+        endDay: periodEndStr,
+        prevStartDay: dateToYYYYMMDD(previousPeriodRange.prevStart),
+        prevEndDay: dateToYYYYMMDD(previousPeriodRange.prevEnd),
+        hasMaterialCosts: (from, to) =>
+          getAveragePurchaseCostPerBagInRange(from, to) != null &&
+          getAverageTripCostPerBagInRange(from, to) != null,
+        hasProduction: (from, to) => sumProducedQuantityInRange(from, to) > 0,
+      }),
+    [
+      periodStartStr,
+      periodEndStr,
+      previousPeriodRange,
+      supplierDeliveries,
+      trips,
+      shifts,
+    ]
+  );
 
   const currentPeriodCostMetrics = useMemo(() => {
     const { startDay, endDay } = costMetricsPeriod;
@@ -1947,7 +1939,8 @@ function StatisticsPageContent() {
         <CardContent className="space-y-6">
           {costMetricsPeriod.usedPreviousPeriodFallback ? (
             <p className="text-sm text-muted-foreground rounded-lg border bg-muted/20 px-3 py-2">
-              Немає даних за обраний період — показано за попередній (
+              Немає закупок/поїздок або випуску (винагорода / З.П. змін) за
+              обраний період — показано за попередній (
               {formatDate(`${costMetricsPeriod.startDay}T12:00:00.000Z`)}
               {" — "}
               {formatDate(`${costMetricsPeriod.endDay}T12:00:00.000Z`)}
