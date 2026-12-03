@@ -414,6 +414,11 @@ export type FieldDeliveriesAndTripInput = {
   /** Касові витрати на паливо (ціна × літри) → погашення доставки по обраному авто */
   fuelExpensePriceUahPerL?: number | null;
   fuelExpenseLiters?: number | null;
+  /**
+   * Унікальний ключ одного натискання «Зберегти» (анти-дубль).
+   * Повторний запит з тим самим ключем не створює другу закупівлю/поїздку.
+   */
+  submissionKey?: string | null;
 };
 
 async function syncSupplierAdvanceFromLedger(
@@ -907,6 +912,74 @@ async function retryUnsyncedFieldDeliveryExpenses(params: {
   return failures;
 }
 
+const SUBMISSION_KEY_MAX_LEN = 80;
+
+function normalizeSubmissionKey(raw: string | null | undefined): string | null {
+  const key = raw?.trim() ?? "";
+  if (!key || key.length > SUBMISSION_KEY_MAX_LEN) return null;
+  if (!/^[a-zA-Z0-9_-]+$/.test(key)) return null;
+  return key;
+}
+
+/** Резервує ключ submit; claimed=false = цей ключ уже був (повторний запит). */
+async function claimMiniAppSubmissionKey(params: {
+  supabase: ReturnType<typeof createServiceRoleClient>;
+  accessId: string;
+  submissionKey: string;
+}): Promise<{ ok: true; claimed: boolean } | { ok: false; error: string }> {
+  const { supabase, accessId, submissionKey } = params;
+  const { error } = await supabase.from("mini_app_submission_keys").insert({
+    access_id: accessId,
+    submission_key: submissionKey,
+  });
+  if (!error) return { ok: true, claimed: true };
+  if (error.code === "23505") return { ok: true, claimed: false };
+  console.error("mini_app_submission_keys insert:", error);
+  return {
+    ok: false,
+    error: "Не вдалося перевірити повтор збереження. Спробуйте ще раз.",
+  };
+}
+
+/**
+ * Шукає вже збережену закупівлю з тими ж постачальник/к-сть/ціна/день
+ * від того ж Mini App доступу (типовий дубль після «не дочекався відповіді»).
+ */
+async function findDuplicateFieldPurchaseDelivery(params: {
+  supabase: ReturnType<typeof createServiceRoleClient>;
+  accessId: string;
+  purchase: FieldPurchaseLineInput;
+  productId: number;
+  warehouseId: number;
+  day: string;
+}): Promise<number | null> {
+  const { supabase, accessId, purchase, productId, warehouseId, day } = params;
+  const dayStart = new Date(`${day}T00:00:00.000Z`).toISOString();
+  const dayEnd = new Date(`${day}T23:59:59.999Z`).toISOString();
+
+  const { data, error } = await supabase
+    .from("supplier_deliveries")
+    .select("id")
+    .eq("created_by_access_id", accessId)
+    .eq("supplier_id", purchase.supplierId)
+    .eq("product_id", productId)
+    .eq("warehouse_id", warehouseId)
+    .eq("quantity", purchase.quantity)
+    .eq("price_per_unit", purchase.pricePerUnit)
+    .gte("created_at", dayStart)
+    .lte("created_at", dayEnd)
+    .order("id", { ascending: false })
+    .limit(1);
+
+  if (error) {
+    console.error("findDuplicateFieldPurchaseDelivery:", error);
+    return null;
+  }
+
+  const hitId = Number((data ?? [])[0]?.id);
+  return Number.isFinite(hitId) && hitId > 0 ? hitId : null;
+}
+
 export async function createFieldDeliveriesAndTrip(
   input: FieldDeliveriesAndTripInput
 ): Promise<
@@ -1047,6 +1120,42 @@ export async function createFieldDeliveriesAndTrip(
     keepinRefs = await resolveKeepinSupplierExpenseRefs();
   } catch (error) {
     console.error("KeepinCRM refs resolve (Mini App):", error);
+  }
+
+  const submissionKey = normalizeSubmissionKey(input.submissionKey);
+  if (!submissionKey) {
+    return {
+      ok: false,
+      error: "Оновіть сторінку Mini App і збережіть ще раз (немає ключа submit).",
+    };
+  }
+
+  for (let i = 0; i < input.purchases.length; i++) {
+    const dupId = await findDuplicateFieldPurchaseDelivery({
+      supabase,
+      accessId: auth.access.id,
+      purchase: input.purchases[i],
+      productId: input.productId,
+      warehouseId: input.warehouseId,
+      day,
+    });
+    if (dupId != null) {
+      return {
+        ok: false,
+        error: `Схожа закупівля #${i + 1} уже збережена (запис #${dupId}) на ${day}. Перевірте вкладку «Операції» — не вносьте той самий рядок повторно.`,
+      };
+    }
+  }
+
+  const claim = await claimMiniAppSubmissionKey({
+    supabase,
+    accessId: auth.access.id,
+    submissionKey,
+  });
+  if (!claim.ok) return { ok: false, error: claim.error };
+  if (!claim.claimed) {
+    // Повтор того самого натискання (подвійний тап / повтор мережі) — не створюємо другий комплект.
+    return { ok: true };
   }
 
   const savedDeliveryIds: number[] = [];

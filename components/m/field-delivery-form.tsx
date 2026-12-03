@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, Search, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
@@ -71,6 +71,13 @@ function createEmptyLine(): PurchaseLine {
   };
 }
 
+function createSubmissionKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function linePurchaseSum(line: PurchaseLine): number | null {
   const qty = parseNum(line.quantity);
   const unit = parseNum(line.price);
@@ -121,6 +128,9 @@ export function FieldDeliveryForm({
   const [fuelExpensePrice, setFuelExpensePrice] = useState("");
   const [fuelExpenseLiters, setFuelExpenseLiters] = useState("");
   const [pending, setPending] = useState(false);
+  /** Синхронний замок від подвійного тапу доки React ще не встиг disabled. */
+  const submitLockRef = useRef(false);
+  const submissionKeyRef = useRef(createSubmissionKey());
 
   const filteredSuppliers = useMemo(() => {
     const q = supplierSearch.trim().toLowerCase();
@@ -234,6 +244,7 @@ export function FieldDeliveryForm({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending || submitLockRef.current) return;
     if (!productId || !warehouseId) {
       toast.error("Заповніть поля закупівлі");
       return;
@@ -327,7 +338,9 @@ export function FieldDeliveryForm({
       return;
     }
 
+    submitLockRef.current = true;
     setPending(true);
+    const submissionKey = submissionKeyRef.current;
     try {
       const result = await createFieldDeliveriesAndTrip({
         purchases: parsedPurchases,
@@ -344,12 +357,16 @@ export function FieldDeliveryForm({
         fuelExpenseLiters: hasFuelExpenseLiters
           ? parsedFuelExpenseLiters
           : null,
+        submissionKey,
       });
       if (!result.ok) {
         const isSystemFailure = result.error.includes("збій програми");
         toast.error(isSystemFailure ? "Збій збереження" : "Помилка", {
           description: result.error,
         });
+        // Новий ключ після помилки — щоб можна було зберегти інші дані,
+        // а контентний анти-дубль на сервері блокує точний повтор рядка.
+        submissionKeyRef.current = createSubmissionKey();
         return;
       }
       if (result.crmWarning) {
@@ -365,9 +382,11 @@ export function FieldDeliveryForm({
             : "Закупівлю і поїздку збережено"
         );
       }
+      submissionKeyRef.current = createSubmissionKey();
       resetSession();
       router.refresh();
     } finally {
+      submitLockRef.current = false;
       setPending(false);
     }
   }
