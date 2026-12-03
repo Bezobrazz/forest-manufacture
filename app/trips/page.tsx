@@ -1391,7 +1391,11 @@ function TripsPageContent() {
                             );
                             setRepaymentSubmitting(false);
                             if (result.ok) {
-                              toast.success("Погашення витрат збережено");
+                              if (result.crmWarning) {
+                                toast.warning(result.crmWarning);
+                              } else {
+                                toast.success("Погашення збережено і проведено в CRM");
+                              }
                               setRepaymentDate("");
                               setRepaymentAmount("");
                               setRepaymentComment("");

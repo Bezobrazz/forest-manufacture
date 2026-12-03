@@ -21,7 +21,10 @@ import {
   sendTelegramChatMessage,
 } from "@/lib/telegram/bot";
 import type { Vehicle } from "@/app/vehicles/actions";
-import { RAW_REPAYMENT_CATEGORY_NAME } from "@/lib/debts/raw-delivery-debt";
+import {
+  findMatchingRawRepaymentDuplicate,
+  RAW_REPAYMENT_CATEGORY_NAME,
+} from "@/lib/debts/raw-delivery-debt";
 import type { VehicleType } from "@/lib/trips/calc";
 import { mergeInventoryForDisplay } from "@/lib/inventory/inventoryView";
 import {
@@ -103,6 +106,44 @@ async function insertMiniAppVehicleExpense(params: {
   );
   if (categoryId == null) {
     return { ok: false, error: `Не знайдено категорію «${params.categoryName}»` };
+  }
+
+  const atYmd = params.day.slice(0, 10);
+  const dayStart = `${atYmd}T00:00:00.000Z`;
+  const dayEnd = `${atYmd}T23:59:59.999Z`;
+  const { data: existingRows } = await params.supabase
+    .from("expenses")
+    .select("id, amount, description, date, vehicle_id, keepin_payment_id")
+    .eq("category_id", categoryId)
+    .eq("vehicle_id", params.vehicleId)
+    .gte("date", dayStart)
+    .lte("date", dayEnd)
+    .limit(50);
+
+  const duplicate = findMatchingRawRepaymentDuplicate({
+    candidates: (existingRows ?? []).map((row) => ({
+      id: Number(row.id),
+      amount: Number(row.amount),
+      description: (row.description as string | null) ?? null,
+      date: String(row.date ?? ""),
+      vehicle_id: (row.vehicle_id as string | null) ?? null,
+      keepin_payment_id:
+        row.keepin_payment_id == null ? null : Number(row.keepin_payment_id),
+    })),
+    vehicleId: params.vehicleId,
+    amount: params.amount,
+    day: atYmd,
+    description: params.description,
+  });
+  if (duplicate) {
+    return {
+      ok: false,
+      error: `Схоже погашення вже є (запис #${duplicate.id}${
+        duplicate.keepin_payment_id
+          ? `, CRM ${duplicate.keepin_payment_id}`
+          : ""
+      }) на ${atYmd}. Не вносьте те саме через Mini App і ERP двічі.`,
+    };
   }
 
   const { data: created, error } = await params.supabase

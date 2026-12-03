@@ -575,6 +575,12 @@ export function DebtsSection({ isDateInRange }: DebtsSectionProps) {
           toast.error("Помилка", { description: result.error });
           return;
         }
+        if (result.crmWarning) {
+          toast.warning(result.crmWarning);
+          setRepaymentDialog({ isOpen: false, target: null });
+          await loadDebts();
+          return;
+        }
       }
 
       toast.success("Погашення записано");

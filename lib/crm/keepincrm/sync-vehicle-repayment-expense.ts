@@ -22,6 +22,8 @@ export type VehicleRepaymentExpenseSyncInput = {
   /** Деталі для коментаря: «40 л × 55 ₴/л» або вільний текст */
   detail?: string | null;
   purseId?: number;
+  /** Якщо витрата вже привʼязана — не створювати другий платіж у CRM. */
+  existingKeepinPaymentId?: number | null;
 };
 
 const CRM_SYNC_ATTEMPTS = 3;
@@ -152,6 +154,11 @@ export async function syncVehicleRepaymentExpenseToKeepin(
   const amount = Math.round(input.amount * 100) / 100;
   if (!Number.isFinite(amount) || amount <= 0) {
     return null;
+  }
+
+  const linkedId = Number(input.existingKeepinPaymentId);
+  if (Number.isFinite(linkedId) && linkedId > 0) {
+    return linkedId;
   }
 
   const atYmd = input.atYmd.slice(0, 10);

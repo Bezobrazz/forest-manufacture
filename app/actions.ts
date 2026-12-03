@@ -20,7 +20,12 @@ import {
   syncSupplierDeliveryExpenseDeleteToKeepin,
   syncSupplierDeliveryExpenseToKeepin,
 } from "@/lib/crm/keepincrm/sync-supplier-delivery-expense";
-import { syncVehicleRepaymentExpenseDeleteToKeepin } from "@/lib/crm/keepincrm/sync-vehicle-repayment-expense";
+import {
+  syncVehicleRepaymentExpenseDeleteToKeepin,
+  syncVehicleRepaymentExpenseToKeepin,
+  type VehicleRepaymentExpenseKind,
+} from "@/lib/crm/keepincrm/sync-vehicle-repayment-expense";
+import type { VehicleType } from "@/lib/trips/calc";
 import {
   parseOptionalAmount,
   resolveSupplierDeliveryPayableAmount,
@@ -47,7 +52,10 @@ import {
   type ShiftLoadingRates,
 } from "@/lib/shifts/loading-rates";
 import { revalidatePath, revalidateTag } from "next/cache";
-import { RAW_REPAYMENT_CATEGORY_NAME } from "@/lib/debts/raw-delivery-debt";
+import {
+  findMatchingRawRepaymentDuplicate,
+  RAW_REPAYMENT_CATEGORY_NAME,
+} from "@/lib/debts/raw-delivery-debt";
 
 // Отримання інформації про склад
 export async function getInventory(): Promise<Inventory[]> {
@@ -2438,15 +2446,42 @@ export async function createExpense(
   }
 }
 
+/** Евристика kind для CRM за текстом коментаря погашення. */
+function inferVehicleRepaymentKindFromComment(
+  comment: string | null | undefined
+): VehicleRepaymentExpenseKind {
+  const text = (comment ?? "").trim().toLowerCase();
+  if (!text) return "maintenance";
+  if (
+    /(?:^|[\s,.;:()\-/])(?:д\/?п|дизел|палив|бензин|л\s*[×x*]|\d+\s*л)/i.test(
+      text
+    ) ||
+    text.includes("д/п") ||
+    text.includes("паливо") ||
+    text.includes("пального")
+  ) {
+    return "fuel";
+  }
+  if (/ремонт|трубк|компресор|фар[аии]|ламп|запчаст/i.test(text)) {
+    return "repair";
+  }
+  return "maintenance";
+}
+
 export async function createRawCostRepayment(
   date: string,
   amount: number,
   comment?: string,
   vehicleId?: string | null
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; crmWarning?: string } | { ok: false; error: string }> {
   try {
     if (!date || amount <= 0) {
       return { ok: false, error: "Вкажіть дату та суму більше нуля" };
+    }
+
+    const trimmedVehicleId = vehicleId?.trim() || null;
+    if (!trimmedVehicleId) {
+      return { ok: false, error: "Оберіть транспорт" };
     }
 
     const categories = await getExpenseCategories();
@@ -2461,16 +2496,114 @@ export async function createRawCostRepayment(
       category = { id: created.id, name: created.name };
     }
 
-    await createExpense(
+    const description = comment?.trim() ?? "";
+    const atYmd = date.slice(0, 10);
+    const supabase = await createServerClient();
+
+    const dayStart = `${atYmd}T00:00:00.000Z`;
+    const dayEnd = `${atYmd}T23:59:59.999Z`;
+    const { data: existingRows } = await supabase
+      .from("expenses")
+      .select("id, amount, description, date, vehicle_id, keepin_payment_id")
+      .eq("category_id", category.id)
+      .eq("vehicle_id", trimmedVehicleId)
+      .gte("date", dayStart)
+      .lte("date", dayEnd)
+      .limit(50);
+
+    const duplicate = findMatchingRawRepaymentDuplicate({
+      candidates: (existingRows ?? []).map((row) => ({
+        id: Number(row.id),
+        amount: Number(row.amount),
+        description: (row.description as string | null) ?? null,
+        date: String(row.date ?? ""),
+        vehicle_id: (row.vehicle_id as string | null) ?? null,
+        keepin_payment_id:
+          row.keepin_payment_id == null ? null : Number(row.keepin_payment_id),
+      })),
+      vehicleId: trimmedVehicleId,
+      amount,
+      day: atYmd,
+      description,
+    });
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Схоже погашення вже є (запис #${duplicate.id}${
+          duplicate.keepin_payment_id
+            ? `, CRM ${duplicate.keepin_payment_id}`
+            : ""
+        }) на ${atYmd}. Не вносьте те саме через ERP і Mini App двічі.`,
+      };
+    }
+
+    const created = await createExpense(
       category.id,
       amount,
-      comment?.trim() ?? "",
+      description,
       date,
-      vehicleId?.trim() || null
+      trimmedVehicleId
     );
+
+    const expenseId = Number(
+      (created as { id?: number | string } | null)?.id
+    );
+    let crmWarning: string | undefined;
+
+    if (Number.isFinite(expenseId) && expenseId > 0) {
+      const { data: vehicle } = await supabase
+        .from("vehicles")
+        .select("id, name, type")
+        .eq("id", trimmedVehicleId)
+        .maybeSingle();
+
+      const vehicleName =
+        String((vehicle as { name?: string | null } | null)?.name ?? "").trim() ||
+        "—";
+      const vehicleType =
+        ((vehicle as { type?: string | null } | null)?.type as
+          | VehicleType
+          | null
+          | undefined) ?? null;
+      const kind = inferVehicleRepaymentKindFromComment(description);
+
+      try {
+        const paymentId = await syncVehicleRepaymentExpenseToKeepin({
+          expenseId,
+          amount,
+          atYmd,
+          vehicleName,
+          vehicleType,
+          kind,
+          detail: description || null,
+          existingKeepinPaymentId:
+            (created as { keepin_payment_id?: number | null } | null)
+              ?.keepin_payment_id ?? null,
+        });
+        if (paymentId != null) {
+          const { error: linkError } = await supabase
+            .from("expenses")
+            .update({ keepin_payment_id: paymentId })
+            .eq("id", expenseId);
+          if (linkError) {
+            console.error(
+              "createRawCostRepayment keepin_payment_id:",
+              linkError
+            );
+            crmWarning = `Погашення збережено (#${expenseId}), але не привʼязано до KeepinCRM`;
+          }
+        }
+      } catch (crmError) {
+        console.error("KeepinCRM createRawCostRepayment:", crmError);
+        const detail =
+          crmError instanceof Error ? crmError.message : "невідома помилка";
+        crmWarning = `Погашення збережено (#${expenseId}), але в KeepinCRM не проведено: ${detail}`;
+      }
+    }
+
     revalidatePath("/expenses");
     revalidatePath("/trips");
-    return { ok: true };
+    return crmWarning ? { ok: true, crmWarning } : { ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Помилка при збереженні";
     return { ok: false, error: message };
