@@ -145,6 +145,9 @@ type SuggestedPriceMode = "markup_percent" | "eur_per_bag";
 
 type PeriodFilter = "year" | "month" | "week";
 
+/** Місяців у ковзному середньому доставки сировини, без поточного місяця. */
+const RAW_TRIP_ROLLING_MONTHS = 6;
+
 type SupplierDeliveryLike = {
   quantity: number;
   price_per_unit: number | null;
@@ -965,6 +968,51 @@ function StatisticsPageContent() {
     shifts,
   ]);
 
+  const rawTripDeliveryComparison = useMemo(() => {
+    const [, monthPart] = costMetricsPeriod.endDay.split("-");
+    const year = Number.parseInt(costMetricsPeriod.endDay.slice(0, 4), 10);
+    const month = Number.parseInt(monthPart, 10);
+    if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
+
+    const currentMonthStart = new Date(year, month - 1, 1);
+    const currentMonthEnd = new Date(year, month, 0);
+    const rollingStart = new Date(year, month - 1 - RAW_TRIP_ROLLING_MONTHS, 1);
+    const rollingEnd = new Date(year, month - 1, 0);
+    const previousRollingStart = new Date(
+      year,
+      month - 2 - RAW_TRIP_ROLLING_MONTHS,
+      1
+    );
+    const previousRollingEnd = new Date(year, month - 2, 0);
+    const currentStartDay = dateToYYYYMMDD(currentMonthStart);
+    const currentEndDay = dateToYYYYMMDD(currentMonthEnd);
+    const rollingStartDay = dateToYYYYMMDD(rollingStart);
+    const rollingEndDay = dateToYYYYMMDD(rollingEnd);
+    const previousRollingStartDay = dateToYYYYMMDD(previousRollingStart);
+    const previousRollingEndDay = dateToYYYYMMDD(previousRollingEnd);
+
+    return {
+      currentMonthPerBag: getAverageTripCostPerBagInRange(
+        currentStartDay,
+        currentEndDay
+      ),
+      rollingPerBag: getAverageTripCostPerBagInRange(
+        rollingStartDay,
+        rollingEndDay
+      ),
+      previousRollingPerBag: getAverageTripCostPerBagInRange(
+        previousRollingStartDay,
+        previousRollingEndDay
+      ),
+      currentStartDay,
+      currentEndDay,
+      rollingStartDay,
+      rollingEndDay,
+      previousRollingStartDay,
+      previousRollingEndDay,
+    };
+  }, [costMetricsPeriod.endDay, trips]);
+
   const previousPeriodCostMetrics = useMemo(() => {
     const { startDay, endDay } = costMetricsPeriod;
     const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1031,27 +1079,40 @@ function StatisticsPageContent() {
       : SUGGESTED_EUR_PER_BAG;
   }, [suggestedEurPerBagInput]);
 
-  const suggestedSellingPrice =
-    suggestedPriceMode === "markup_percent"
-      ? currentPeriodCostMetrics.totalCostPerBag != null
-        ? suggestedSellingPriceUah(
-            currentPeriodCostMetrics.totalCostPerBag,
-            suggestedMarkupPercent
-          )
-        : null
-      : currentPeriodCostMetrics.totalCostPerBag != null && eurUahRate != null
-        ? suggestedSellingPriceFromEurPerBag(
-            currentPeriodCostMetrics.totalCostPerBag,
-            suggestedEurPerBag,
-            eurUahRate,
-            suggestedMarkupPercent
-          )
-        : null;
+  const costPerBagWithoutTripDelivery =
+    currentPeriodCostMetrics.purchaseCostPerBag == null
+      ? null
+      : currentPeriodCostMetrics.purchaseCostPerBag +
+        (currentPeriodCostMetrics.averageRewardPerBag ?? 0) +
+        (currentPeriodCostMetrics.hourlyWagePerBag ?? 0) +
+        (currentPeriodCostMetrics.taxesPerBag ?? 0) +
+        (currentPeriodCostMetrics.electricityPerBag ?? 0) +
+        (includeManagementSalaryInCost
+          ? (currentPeriodCostMetrics.managementSalaryPerBag ?? 0)
+          : 0) +
+        (currentPeriodCostMetrics.packingBagFromLatestTx ?? 0);
 
-  const suggestedSellingPriceEur =
-    suggestedSellingPrice != null && eurUahRate != null
-      ? convertUahToEur(suggestedSellingPrice, eurUahRate)
-      : null;
+  const suggestedPriceForDelivery = (deliveryPerBag: number | null) => {
+    if (costPerBagWithoutTripDelivery == null || deliveryPerBag == null) return null;
+    const costPerBag = costPerBagWithoutTripDelivery + deliveryPerBag;
+    if (suggestedPriceMode === "markup_percent") {
+      return suggestedSellingPriceUah(costPerBag, suggestedMarkupPercent);
+    }
+    if (eurUahRate == null) return null;
+    return suggestedSellingPriceFromEurPerBag(
+      costPerBag,
+      suggestedEurPerBag,
+      eurUahRate,
+      suggestedMarkupPercent
+    );
+  };
+
+  const suggestedPriceCurrentMonthDelivery = suggestedPriceForDelivery(
+    rawTripDeliveryComparison?.currentMonthPerBag ?? null
+  );
+  const suggestedPriceRollingDelivery = suggestedPriceForDelivery(
+    rawTripDeliveryComparison?.rollingPerBag ?? null
+  );
 
   const customSellingPriceUah = useMemo(() => {
     const normalized = customSellingPriceUahInput
@@ -1083,6 +1144,38 @@ function StatisticsPageContent() {
     currentPeriodCostMetrics.totalCostPerBag != null && eurUahRate != null
       ? convertUahToEur(currentPeriodCostMetrics.totalCostPerBag, eurUahRate)
       : null;
+
+  const totalCostPerBagWithRollingDelivery =
+    costPerBagWithoutTripDelivery != null &&
+    rawTripDeliveryComparison?.rollingPerBag != null
+      ? costPerBagWithoutTripDelivery + rawTripDeliveryComparison.rollingPerBag
+      : null;
+
+  const totalCostPerBagWithRollingDeliveryEur =
+    totalCostPerBagWithRollingDelivery != null && eurUahRate != null
+      ? convertUahToEur(totalCostPerBagWithRollingDelivery, eurUahRate)
+      : null;
+
+  const totalCostPerBagWithPreviousRollingDelivery =
+    costPerBagWithoutTripDelivery != null &&
+    rawTripDeliveryComparison?.previousRollingPerBag != null
+      ? costPerBagWithoutTripDelivery +
+        rawTripDeliveryComparison.previousRollingPerBag
+      : null;
+
+  const formatWindowDelta = (current: number | null, previous: number | null) => {
+    if (current == null || previous == null) return null;
+    const delta = current - previous;
+    const sign = delta > 0 ? "+" : "";
+    const amount = `${sign}${formatNumber(delta, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} грн`;
+    if (previous === 0) return amount;
+    const percent = (delta / previous) * 100;
+    const percentSign = percent > 0 ? "+" : "";
+    return `${amount} (${percentSign}${formatPercentage(percent, 1)})`;
+  };
 
   const managementSalaryPerBagForStructure = includeManagementSalaryInCost
     ? (currentPeriodCostMetrics.managementSalaryPerBag ?? 0)
@@ -1996,39 +2089,88 @@ function StatisticsPageContent() {
               </p>
             </div>
             <div className="rounded-lg border bg-muted/40 p-4">
-              <p className="text-xs text-muted-foreground mb-1">
+              <p className="text-xs text-muted-foreground mb-3">
                 Середня вартість мішка з поїздок
               </p>
-              <p className="text-xl font-semibold tabular-nums">
-                {currentPeriodCostMetrics.tripCostPerBag != null
-                  ? formatNumberWithUnit(currentPeriodCostMetrics.tripCostPerBag, "₴")
-                  : "—"}
-              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground mb-1">Поточний місяць</p>
+                  <p className="text-xl font-semibold tabular-nums">
+                    {currentPeriodCostMetrics.tripCostPerBag != null
+                      ? formatNumberWithUnit(currentPeriodCostMetrics.tripCostPerBag, "₴")
+                      : "—"}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground mb-1">
+                    Ковзне середнє, {RAW_TRIP_ROLLING_MONTHS} міс.
+                  </p>
+                  <p className="text-xl font-semibold tabular-nums">
+                    {rawTripDeliveryComparison?.rollingPerBag != null
+                      ? formatNumberWithUnit(rawTripDeliveryComparison.rollingPerBag, "₴")
+                      : "—"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {formatWindowDelta(
+                      rawTripDeliveryComparison?.rollingPerBag ?? null,
+                      rawTripDeliveryComparison?.previousRollingPerBag ?? null
+                    ) ?? "—"}
+                  </p>
+                </div>
+              </div>
             </div>
             <div className="rounded-lg border bg-muted/40 p-4">
-              <p className="text-xs text-muted-foreground mb-1">
+              <p className="text-xs text-muted-foreground mb-3">
                 Підсумкова собівартість мішка
               </p>
-              {currentPeriodCostMetrics.totalCostPerBag != null ? (
-                <>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground mb-1">Поточний місяць</p>
                   <p className="text-xl font-semibold tabular-nums">
-                    {formatNumberWithUnit(currentPeriodCostMetrics.totalCostPerBag, "₴")}
+                    {currentPeriodCostMetrics.totalCostPerBag != null
+                      ? formatNumberWithUnit(currentPeriodCostMetrics.totalCostPerBag, "₴")
+                      : "—"}
                   </p>
                   {nbuRatesLoading ? (
-                    <Skeleton className="h-5 w-20 mt-1" />
+                    <Skeleton className="h-5 w-16 mt-1" />
                   ) : totalCostPerBagEur != null ? (
                     <p className="text-sm font-medium tabular-nums text-muted-foreground mt-1">
                       ≈ {formatNumberWithUnit(totalCostPerBagEur, "€")}
                     </p>
-                  ) : null}
-                </>
-              ) : (
-                <p className="text-xl font-semibold tabular-nums">—</p>
-              )}
-              <p className="text-xs text-muted-foreground mt-1">
-                Δ до попер. періоду:{" "}
-                {totalDeltaPercent != null ? formatPercentage(totalDeltaPercent, 1) : "—"}
-              </p>
+                  ) : (
+                    <p className="text-sm min-h-5 mt-1" />
+                  )}
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Δ до попер. періоду:{" "}
+                    {totalDeltaPercent != null ? formatPercentage(totalDeltaPercent, 1) : "—"}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground mb-1">
+                    З ковзним середнім доставки
+                  </p>
+                  <p className="text-xl font-semibold tabular-nums">
+                    {totalCostPerBagWithRollingDelivery != null
+                      ? formatNumberWithUnit(totalCostPerBagWithRollingDelivery, "₴")
+                      : "—"}
+                  </p>
+                  {nbuRatesLoading ? (
+                    <Skeleton className="h-5 w-16 mt-1" />
+                  ) : totalCostPerBagWithRollingDeliveryEur != null ? (
+                    <p className="text-sm font-medium tabular-nums text-muted-foreground mt-1">
+                      ≈ {formatNumberWithUnit(totalCostPerBagWithRollingDeliveryEur, "€")}
+                    </p>
+                  ) : (
+                    <p className="text-sm min-h-5 mt-1" />
+                  )}
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {formatWindowDelta(
+                      totalCostPerBagWithRollingDelivery,
+                      totalCostPerBagWithPreviousRollingDelivery
+                    ) ?? "—"}
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2100,22 +2242,52 @@ function StatisticsPageContent() {
                       </>
                     )}
                   </div>
-                  {suggestedSellingPrice != null ? (
-                    <div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <p className="text-xs text-muted-foreground mb-1">
+                        З доставкою поточного місяця
+                      </p>
                       <p className="text-2xl font-bold tabular-nums text-primary">
-                        {formatNumberWithUnit(suggestedSellingPrice, "₴")}
+                        {suggestedPriceCurrentMonthDelivery != null
+                          ? formatNumberWithUnit(suggestedPriceCurrentMonthDelivery, "₴")
+                          : "—"}
                       </p>
                       {nbuRatesLoading ? (
                         <Skeleton className="h-5 w-20 mt-1" />
-                      ) : suggestedSellingPriceEur != null ? (
+                      ) : suggestedPriceCurrentMonthDelivery != null && eurUahRate != null ? (
                         <p className="text-sm font-medium tabular-nums text-primary/80">
-                          ≈ {formatNumberWithUnit(suggestedSellingPriceEur, "€")}
+                          ≈ {formatNumberWithUnit(
+                            convertUahToEur(suggestedPriceCurrentMonthDelivery, eurUahRate),
+                            "€"
+                          )}
                         </p>
-                      ) : null}
+                      ) : (
+                        <p className="text-sm min-h-5" />
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-2xl font-bold tabular-nums">—</p>
-                  )}
+                    <div className="min-w-0">
+                      <p className="text-xs text-muted-foreground mb-1">
+                        З ковзним середнім доставки
+                      </p>
+                      <p className="text-2xl font-bold tabular-nums text-primary">
+                        {suggestedPriceRollingDelivery != null
+                          ? formatNumberWithUnit(suggestedPriceRollingDelivery, "₴")
+                          : "—"}
+                      </p>
+                      {nbuRatesLoading ? (
+                        <Skeleton className="h-5 w-20 mt-1" />
+                      ) : suggestedPriceRollingDelivery != null && eurUahRate != null ? (
+                        <p className="text-sm font-medium tabular-nums text-primary/80">
+                          ≈ {formatNumberWithUnit(
+                            convertUahToEur(suggestedPriceRollingDelivery, eurUahRate),
+                            "€"
+                          )}
+                        </p>
+                      ) : (
+                        <p className="text-sm min-h-5" />
+                      )}
+                    </div>
+                  </div>
                   <p className="text-xs text-muted-foreground">
                     {nbuRatesLoading
                       ? "Завантаження курсу євро (НБУ)…"
