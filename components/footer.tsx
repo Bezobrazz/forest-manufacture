@@ -1,15 +1,20 @@
 import Link from "next/link";
+
+import { ModeToggle } from "@/components/mode-toggle";
 import { FOOTER_NAV_SECTIONS } from "@/lib/navigation/footer-nav";
 
 export function Footer() {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer className="border-t bg-muted/40 mt-auto">
+    <footer className="mt-auto border-t bg-muted/40">
       <div className="container py-8 md:py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
+        <div className="mb-8 grid grid-cols-1 gap-8 md:grid-cols-4">
           <div className="space-y-3">
-            <h3 className="font-semibold text-lg">Облік виробництва</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-lg font-semibold">Облік виробництва</h3>
+              <ModeToggle className="lg:hidden" align="end" />
+            </div>
             <p className="text-sm text-muted-foreground">
               ERP система для управління виробництвом та обліком продукції
               підприємства Форест Україна

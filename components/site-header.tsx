@@ -23,6 +23,7 @@ import {
   Warehouse,
 } from "lucide-react";
 
+import { ModeToggle } from "@/components/mode-toggle";
 import {
   FOOTER_NAV_SECTIONS,
   type FooterNavGroup,
@@ -265,7 +266,8 @@ export function SiteHeader() {
             <TabDropdown key={group.label} group={group} pathname={pathname} />
           ))}
 
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-0.5">
+            <ModeToggle className="h-8 w-8" />
             <MoreMenu groups={moreGroups} pathname={pathname} />
           </div>
         </nav>

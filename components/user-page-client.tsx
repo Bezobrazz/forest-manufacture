@@ -10,7 +10,8 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { User, Mail, Shield, Calendar } from "lucide-react";
+import { User, Mail, Shield, Calendar, Palette } from "lucide-react";
+import { ModeToggle } from "@/components/mode-toggle";
 import { TelegramLinkCard } from "@/components/telegram-link-card";
 import { MiniAppAccessManager } from "@/components/mini-app-access-manager";
 import type { MiniAppAccessListItem } from "@/app/actions/mini-app-access";
@@ -138,14 +139,29 @@ function UserPageTabs({
               ) : null}
 
               <div className="flex items-start gap-3">
-                <div className="h-5 w-5 mt-0.5" />
+                <div className="mt-0.5 h-5 w-5" />
                 <div className="flex-1">
-                  <div className="text-sm font-medium text-muted-foreground mb-1">
+                  <div className="mb-1 text-sm font-medium text-muted-foreground">
                     ID користувача
                   </div>
-                  <div className="font-mono text-sm text-muted-foreground break-all">
+                  <div className="break-all font-mono text-sm text-muted-foreground">
                     {userId}
                   </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <Palette className="mt-0.5 h-5 w-5 text-muted-foreground" />
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                  <div>
+                    <div className="mb-1 text-sm font-medium text-muted-foreground">
+                      Тема оформлення
+                    </div>
+                    <div className="text-sm text-muted-foreground">
+                      Світла, темна або як у системі
+                    </div>
+                  </div>
+                  <ModeToggle />
                 </div>
               </div>
 
