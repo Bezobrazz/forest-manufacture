@@ -148,6 +148,143 @@ type PeriodFilter = "year" | "month" | "week";
 
 /** Місяців у ковзному середньому доставки сировини, без поточного місяця. */
 const RAW_TRIP_ROLLING_MONTHS = 6;
+/** Запасний курс євро, якщо курс НБУ недоступний. */
+const FALLBACK_EUR_UAH_RATE = 48.43;
+/** Знижка експортної ціни дрібної кори від крупної і середньої. */
+const FINE_BARK_DISCOUNT_PERCENT = 15;
+const FINE_BARK_PRODUCT_NAME = "Кора Дрібна";
+const SCREENING_BARK_FRACTION_NAMES = ["Кора Відсів 1", "Кора Відсів 2"] as const;
+const MAIN_BARK_FRACTION_NAMES = ["Кора Крупна", "Кора Середня"] as const;
+
+type FractionExportRow = {
+  id: string;
+  name: string;
+  reward: number | null;
+  costPerBag: number | null;
+  markupUah: number | null;
+  eurAddUah: number | null;
+  exportPrice: number | null;
+  note?: string;
+};
+
+function EurWithUahReference({
+  uah,
+  eurUahRate,
+  loading,
+  emphasize = false,
+}: {
+  uah: number | null;
+  eurUahRate: number | null;
+  loading: boolean;
+  emphasize?: boolean;
+}) {
+  if (loading) return <>…</>;
+  if (uah == null || eurUahRate == null || eurUahRate <= 0) return <>—</>;
+  return (
+    <>
+      <span className={emphasize ? "font-medium text-primary" : undefined}>
+        {formatNumberWithUnit(convertUahToEur(uah, eurUahRate), "€", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}
+      </span>
+      <span className="block text-xs font-normal text-muted-foreground">
+        {formatNumberWithUnit(uah, "₴")}
+      </span>
+    </>
+  );
+}
+
+function FractionExportBlock({
+  title,
+  rows,
+  markupPercent,
+  eurPerBag,
+  eurUahRate,
+  nbuRatesLoading,
+}: {
+  title: string;
+  rows: FractionExportRow[];
+  markupPercent: number;
+  eurPerBag: number;
+  eurUahRate: number | null;
+  nbuRatesLoading: boolean;
+}) {
+  return (
+    <div className="rounded-lg border border-primary/15 bg-background/60 p-3">
+      <p className="mb-2 text-sm font-medium">{title}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[520px] text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="py-2 pr-3 font-normal">Фракція</th>
+              <th className="py-2 pr-3 text-right font-normal">Собівартість</th>
+              <th className="py-2 pr-3 text-right font-normal">
+                Націнка {formatNumber(markupPercent)}%
+              </th>
+              <th className="py-2 pr-3 text-right font-normal">
+                {formatNumberWithUnit(eurPerBag, "€")}
+              </th>
+              <th className="py-2 text-right font-normal">Експорт</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-3 text-muted-foreground">
+                  Немає даних
+                </td>
+              </tr>
+            ) : (
+              rows.map((row) => (
+                <tr key={row.id} className="border-t border-primary/10">
+                  <td className="py-2 pr-3">
+                    {row.name}
+                    <span className="block text-xs text-muted-foreground">
+                      {row.note ??
+                        (row.reward != null
+                          ? `винагорода ${formatNumberWithUnit(row.reward, "₴")}`
+                          : "—")}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 text-right tabular-nums">
+                    <EurWithUahReference
+                      uah={row.costPerBag}
+                      eurUahRate={eurUahRate}
+                      loading={nbuRatesLoading}
+                    />
+                  </td>
+                  <td className="py-2 pr-3 text-right tabular-nums">
+                    <EurWithUahReference
+                      uah={row.markupUah}
+                      eurUahRate={eurUahRate}
+                      loading={nbuRatesLoading}
+                    />
+                  </td>
+                  <td className="py-2 pr-3 text-right tabular-nums">
+                    <EurWithUahReference
+                      uah={row.eurAddUah}
+                      eurUahRate={eurUahRate}
+                      loading={nbuRatesLoading}
+                    />
+                  </td>
+                  <td className="py-2 text-right tabular-nums">
+                    <EurWithUahReference
+                      uah={row.exportPrice}
+                      eurUahRate={eurUahRate}
+                      loading={nbuRatesLoading}
+                      emphasize
+                    />
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 type SupplierDeliveryLike = {
   quantity: number;
@@ -1114,6 +1251,116 @@ function StatisticsPageContent() {
   const suggestedPriceRollingDelivery = suggestedPriceForDelivery(
     rawTripDeliveryComparison?.rollingPerBag ?? null
   );
+  const suggestedPriceEurRate = nbuRatesLoading
+    ? null
+    : (eurUahRate ?? FALLBACK_EUR_UAH_RATE);
+  const suggestedPriceEurRateIsFallback = !nbuRatesLoading && eurUahRate == null;
+
+  const fractionCostBase =
+    costPerBagWithoutTripDelivery != null &&
+    rawTripDeliveryComparison?.rollingPerBag != null
+      ? costPerBagWithoutTripDelivery -
+        (currentPeriodCostMetrics.averageRewardPerBag ?? 0) +
+        rawTripDeliveryComparison.rollingPerBag
+      : null;
+
+  const fractionExportRows = products
+    .filter((product) => {
+      if (product.name === PACKING_BAG_PRODUCT_NAME) return false;
+      if (product.name === FINE_BARK_PRODUCT_NAME) return false;
+      if (!product.name.toLocaleLowerCase("uk-UA").includes("кора")) return false;
+      const reward = Number(product.reward);
+      return Number.isFinite(reward);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, "uk"))
+    .map((product) => {
+      const reward = Number(product.reward);
+      const costPerBag = fractionCostBase == null ? null : fractionCostBase + reward;
+      const priceWithMarkup =
+        costPerBag == null
+          ? null
+          : suggestedSellingPriceUah(costPerBag, suggestedMarkupPercent);
+      const exportPrice =
+        costPerBag == null || eurUahRate == null
+          ? null
+          : suggestedSellingPriceFromEurPerBag(
+              costPerBag,
+              suggestedEurPerBag,
+              eurUahRate,
+              suggestedMarkupPercent
+            );
+      return {
+        id: product.id,
+        name: product.name,
+        reward,
+        costPerBag,
+        markupUah:
+          costPerBag == null || priceWithMarkup == null
+            ? null
+            : priceWithMarkup - costPerBag,
+        eurAddUah:
+          priceWithMarkup == null || exportPrice == null
+            ? null
+            : exportPrice - priceWithMarkup,
+        exportPrice,
+      };
+    });
+
+  const pickFractionRows = (names: readonly string[]) =>
+    names.flatMap((name) => {
+      const row = fractionExportRows.find((item) => item.name === name);
+      return row ? [row] : [];
+    });
+
+  const screeningExportRows = pickFractionRows(SCREENING_BARK_FRACTION_NAMES);
+  const mainExportRows = pickFractionRows(MAIN_BARK_FRACTION_NAMES);
+
+  const fineBarkMarkupPercent = Math.max(
+    0,
+    suggestedMarkupPercent - FINE_BARK_DISCOUNT_PERCENT
+  );
+  const fineBarkProduct = products.find(
+    (product) => product.name === FINE_BARK_PRODUCT_NAME
+  );
+  const fineBarkReward = Number(fineBarkProduct?.reward);
+  const fineBarkRewardValue = Number.isFinite(fineBarkReward) ? fineBarkReward : null;
+  const fineBarkCost =
+    fractionCostBase == null || fineBarkRewardValue == null
+      ? null
+      : fractionCostBase + fineBarkRewardValue;
+  const fineBarkPriceWithMarkup =
+    fineBarkCost == null
+      ? null
+      : suggestedSellingPriceUah(fineBarkCost, fineBarkMarkupPercent);
+  const fineBarkExportPrice =
+    fineBarkCost == null || eurUahRate == null
+      ? null
+      : suggestedSellingPriceFromEurPerBag(
+          fineBarkCost,
+          suggestedEurPerBag,
+          eurUahRate,
+          fineBarkMarkupPercent
+        );
+
+  const fineBarkExportRow: FractionExportRow = {
+    id: fineBarkProduct?.id ?? "fine-bark",
+    name: FINE_BARK_PRODUCT_NAME,
+    reward: fineBarkRewardValue,
+    costPerBag: fineBarkCost,
+    markupUah:
+      fineBarkCost == null || fineBarkPriceWithMarkup == null
+        ? null
+        : fineBarkPriceWithMarkup - fineBarkCost,
+    eurAddUah:
+      fineBarkPriceWithMarkup == null || fineBarkExportPrice == null
+        ? null
+        : fineBarkExportPrice - fineBarkPriceWithMarkup,
+    exportPrice: fineBarkExportPrice,
+    note:
+      fineBarkRewardValue != null
+        ? `винагорода ${formatNumberWithUnit(fineBarkRewardValue, "₴")} · ${formatNumber(suggestedMarkupPercent)}% − ${formatNumber(FINE_BARK_DISCOUNT_PERCENT)}%`
+        : undefined,
+  };
 
   const customSellingPriceUah = useMemo(() => {
     const normalized = customSellingPriceUahInput
@@ -2264,45 +2511,53 @@ function StatisticsPageContent() {
                       <p className="text-xs text-muted-foreground mb-1">
                         З доставкою поточного місяця
                       </p>
-                      <p className="text-2xl font-bold tabular-nums text-primary">
+                      {nbuRatesLoading || suggestedPriceEurRate == null ? (
+                        <Skeleton className="h-8 w-28 mt-1" />
+                      ) : (
+                        <p className="text-2xl font-bold tabular-nums text-primary">
+                          {suggestedPriceCurrentMonthDelivery != null
+                            ? formatNumberWithUnit(
+                                convertUahToEur(
+                                  suggestedPriceCurrentMonthDelivery,
+                                  suggestedPriceEurRate
+                                ),
+                                "€",
+                                { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                              )
+                            : "—"}
+                        </p>
+                      )}
+                      <p className="text-sm tabular-nums text-muted-foreground min-h-5">
                         {suggestedPriceCurrentMonthDelivery != null
                           ? formatNumberWithUnit(suggestedPriceCurrentMonthDelivery, "₴")
-                          : "—"}
+                          : ""}
                       </p>
-                      {nbuRatesLoading ? (
-                        <Skeleton className="h-5 w-20 mt-1" />
-                      ) : suggestedPriceCurrentMonthDelivery != null && eurUahRate != null ? (
-                        <p className="text-sm font-medium tabular-nums text-primary/80">
-                          ≈ {formatNumberWithUnit(
-                            convertUahToEur(suggestedPriceCurrentMonthDelivery, eurUahRate),
-                            "€"
-                          )}
-                        </p>
-                      ) : (
-                        <p className="text-sm min-h-5" />
-                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs text-muted-foreground mb-1">
                         З ковзним середнім доставки
                       </p>
-                      <p className="text-2xl font-bold tabular-nums text-primary">
+                      {nbuRatesLoading || suggestedPriceEurRate == null ? (
+                        <Skeleton className="h-8 w-28 mt-1" />
+                      ) : (
+                        <p className="text-2xl font-bold tabular-nums text-primary">
+                          {suggestedPriceRollingDelivery != null
+                            ? formatNumberWithUnit(
+                                convertUahToEur(
+                                  suggestedPriceRollingDelivery,
+                                  suggestedPriceEurRate
+                                ),
+                                "€",
+                                { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                              )
+                            : "—"}
+                        </p>
+                      )}
+                      <p className="text-sm tabular-nums text-muted-foreground min-h-5">
                         {suggestedPriceRollingDelivery != null
                           ? formatNumberWithUnit(suggestedPriceRollingDelivery, "₴")
-                          : "—"}
+                          : ""}
                       </p>
-                      {nbuRatesLoading ? (
-                        <Skeleton className="h-5 w-20 mt-1" />
-                      ) : suggestedPriceRollingDelivery != null && eurUahRate != null ? (
-                        <p className="text-sm font-medium tabular-nums text-primary/80">
-                          ≈ {formatNumberWithUnit(
-                            convertUahToEur(suggestedPriceRollingDelivery, eurUahRate),
-                            "€"
-                          )}
-                        </p>
-                      ) : (
-                        <p className="text-sm min-h-5" />
-                      )}
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
@@ -2313,9 +2568,12 @@ function StatisticsPageContent() {
                         : `ціна з +${formatNumber(suggestedMarkupPercent)}% + ${formatNumberWithUnit(suggestedEurPerBag, "€")}, округлення вгору`}
                     {!nbuRatesLoading && nbuRatesError
                       ? ` · ${nbuRatesError}`
-                      : !nbuRatesLoading && eurUahRate != null
-                        ? ` · курс НБУ ${formatNumberWithUnit(eurUahRate, "₴/€")}${nbuExchangeDate ? ` · ${nbuExchangeDate}` : ""}`
-                        : ""}
+                      : ""}
+                    {!nbuRatesLoading && suggestedPriceEurRate != null
+                      ? suggestedPriceEurRateIsFallback
+                        ? ` · запасний курс ${formatNumberWithUnit(suggestedPriceEurRate, "₴/€")}`
+                        : ` · курс НБУ ${formatNumberWithUnit(eurUahRate ?? suggestedPriceEurRate, "₴/€")}${nbuExchangeDate ? ` · ${nbuExchangeDate}` : ""}`
+                      : ""}
                   </p>
                 </div>
 
@@ -2386,6 +2644,45 @@ function StatisticsPageContent() {
                   {nbuRatesError ? (
                     <p className="text-xs text-muted-foreground">{nbuRatesError}</p>
                   ) : null}
+                </div>
+              </div>
+              <div className="mt-6 border-t border-primary/20 pt-4">
+                <p className="text-sm font-medium mb-1">Експорт по фракціях</p>
+                <p className="text-xs text-muted-foreground mb-3">
+                  Собівартість мішка з ковзним середнім доставки за{" "}
+                  {RAW_TRIP_ROLLING_MONTHS} попередніх місяців і винагородою
+                  фракції. Націнка {formatNumber(suggestedMarkupPercent)}% і
+                  надбавка {formatNumberWithUnit(suggestedEurPerBag, "€")}. Для
+                  дрібної націнка {formatNumber(fineBarkMarkupPercent)}%:{" "}
+                  {formatNumber(suggestedMarkupPercent)}% мінус{" "}
+                  {formatNumber(FINE_BARK_DISCOUNT_PERCENT)}%. Суми в євро,
+                  гривні — довідково.
+                </p>
+                <div className="grid gap-3">
+                  <FractionExportBlock
+                    title="Відсів"
+                    rows={screeningExportRows}
+                    markupPercent={suggestedMarkupPercent}
+                    eurPerBag={suggestedEurPerBag}
+                    eurUahRate={suggestedPriceEurRate}
+                    nbuRatesLoading={nbuRatesLoading}
+                  />
+                  <FractionExportBlock
+                    title="Дрібна"
+                    rows={[fineBarkExportRow]}
+                    markupPercent={fineBarkMarkupPercent}
+                    eurPerBag={suggestedEurPerBag}
+                    eurUahRate={suggestedPriceEurRate}
+                    nbuRatesLoading={nbuRatesLoading}
+                  />
+                  <FractionExportBlock
+                    title="Крупна та середня"
+                    rows={mainExportRows}
+                    markupPercent={suggestedMarkupPercent}
+                    eurPerBag={suggestedEurPerBag}
+                    eurUahRate={suggestedPriceEurRate}
+                    nbuRatesLoading={nbuRatesLoading}
+                  />
                 </div>
               </div>
             </div>
