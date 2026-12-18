@@ -111,6 +111,7 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  Legend,
   ResponsiveContainer,
 } from "recharts";
 import { QuickActionsButton } from "@/components/quick-actions-button";
@@ -1357,14 +1358,30 @@ function StatisticsPageContent() {
     }
 
     return monthBuckets.map(({ key, start, end }, index) => {
-      const [, monthPart] = key.split("-");
-      const monthIndex = Number.parseInt(monthPart, 10) - 1;
+      const [yearPart, monthPart] = key.split("-");
+      const bucketYear = Number.parseInt(yearPart, 10);
+      const bucketMonth = Number.parseInt(monthPart, 10);
+      const monthIndex = bucketMonth - 1;
       const yearLabel = key.slice(0, 4);
+      const rollingWindowStart = new Date(
+        bucketYear,
+        bucketMonth - 1 - RAW_TRIP_ROLLING_MONTHS,
+        1
+      );
+      const rollingWindowEnd = new Date(bucketYear, bucketMonth - 1, 0);
+      const rollingStartDay = dateToYYYYMMDD(rollingWindowStart);
+      const rollingEndDay = dateToYYYYMMDD(rollingWindowEnd);
+
       return {
         month: showYearInLabel
           ? `${getMonthName(monthIndex)} ${yearLabel}`
           : getMonthName(monthIndex),
         costPerBag: computeTotalCostPerBagForRange(start, end, end),
+        rollingCostPerBag: computeTotalCostPerBagForRange(
+          rollingStartDay,
+          rollingEndDay,
+          rollingEndDay
+        ),
         monthIndex: index,
       };
     });
@@ -2383,13 +2400,15 @@ function StatisticsPageContent() {
               {statsDateRange
                 ? `Підсумкова собівартість мішка по місяцях за період ${periodLabel}`
                 : `Підсумкова собівартість мішка по місяцях ${selectedYear} року`}
+              {". Суцільна лінія — місяць, пунктир — ковзне середнє за "}
+              {RAW_TRIP_ROLLING_MONTHS} попередніх місяців.
             </p>
             {!monthlyCostPerBagChartHasData ? (
               <div className="text-center py-8 text-muted-foreground text-sm rounded-lg border bg-muted/20">
                 Немає даних для побудови графіка (потрібні закупки та поїздки за місяць)
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height={280}>
+              <ResponsiveContainer width="100%" height={320}>
                 <LineChart data={monthlyCostPerBagData}>
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis
@@ -2420,14 +2439,27 @@ function StatisticsPageContent() {
                       borderRadius: "6px",
                     }}
                   />
+                  <Legend />
                   <Line
                     type="monotone"
                     dataKey="costPerBag"
+                    name="Поточний місяць"
                     connectNulls={false}
                     stroke="hsl(var(--primary))"
                     strokeWidth={2}
                     dot={{ fill: "hsl(var(--primary))", r: 4 }}
                     activeDot={{ r: 6 }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="rollingCostPerBag"
+                    name={`Ковзне середнє, ${RAW_TRIP_ROLLING_MONTHS} міс.`}
+                    connectNulls={false}
+                    stroke="hsl(var(--chart-2))"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    dot={{ fill: "hsl(var(--chart-2))", r: 3 }}
+                    activeDot={{ r: 5 }}
                   />
                 </LineChart>
               </ResponsiveContainer>
