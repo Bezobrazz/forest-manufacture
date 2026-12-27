@@ -366,8 +366,15 @@ export function FieldOperationsPanel({
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex items-center gap-2 text-base font-semibold">
                         <Route className="h-5 w-5 shrink-0 text-primary" />
-                        <span>Поїздка</span>
+                        <span>
+                          {trip.trip_type === "commerce"
+                            ? "Комерційна поїздка"
+                            : "Поїздка"}
+                        </span>
                       </div>
+                      {trip.name?.trim() ? (
+                        <p className="text-base font-medium">{trip.name}</p>
+                      ) : null}
                       <p className="text-base font-medium">{trip.vehicle_name}</p>
                     </div>
                     {trip.distance_km != null ? (
@@ -389,13 +396,33 @@ export function FieldOperationsPanel({
                         </div>
                       </div>
                     ) : null}
-                    {trip.bags_count != null ? (
+                    {trip.trip_type !== "commerce" && trip.bags_count != null ? (
                       <div className="rounded-lg bg-background/70 px-3 py-2">
                         <div className="text-xs text-muted-foreground">
                           Мішки
                         </div>
                         <div className="font-medium">
                           {formatNumberWithUnit(trip.bags_count, "шт")}
+                        </div>
+                      </div>
+                    ) : null}
+                    {trip.trip_type === "commerce" && trip.freight_uah != null ? (
+                      <div className="rounded-lg bg-background/70 px-3 py-2">
+                        <div className="text-xs text-muted-foreground">
+                          Фрахт
+                        </div>
+                        <div className="font-medium">
+                          {formatMoney(trip.freight_uah)}
+                        </div>
+                      </div>
+                    ) : null}
+                    {trip.trip_type === "commerce" && trip.profit_uah != null ? (
+                      <div className="rounded-lg bg-background/70 px-3 py-2">
+                        <div className="text-xs text-muted-foreground">
+                          Прибуток
+                        </div>
+                        <div className="font-medium">
+                          {formatMoney(trip.profit_uah)}
                         </div>
                       </div>
                     ) : null}

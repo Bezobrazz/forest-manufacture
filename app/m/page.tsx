@@ -1,5 +1,6 @@
 import { getMiniAppFormBootstrap } from "@/app/m/actions";
 import { MiniAppClient } from "@/components/m/mini-app-client";
+import { isMiniAppTab, type MiniAppTab } from "@/lib/mini-app/tabs";
 
 const DEFAULT_RAW_MATERIAL_NAME = "Кора Сировина";
 const DEFAULT_PACKING_MATERIAL_NAME = "Мішок для сировини (білий)";
@@ -15,7 +16,18 @@ function findIdByName<T extends { id: number; name: string }>(
   return found ? String(found.id) : items[0] ? String(items[0].id) : "";
 }
 
-export default async function MiniAppHomePage() {
+function resolveInitialTab(raw: string | string[] | undefined): MiniAppTab {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return isMiniAppTab(value) ? value : "entry";
+}
+
+export default async function MiniAppHomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const initialTab = resolveInitialTab(params.tab);
   const bootstrap = await getMiniAppFormBootstrap();
 
   if (!bootstrap) {
@@ -64,6 +76,7 @@ export default async function MiniAppHomePage() {
         lastVehicleId={bootstrap.lastVehicleId}
         formReady={!formError}
         formError={formError}
+        initialTab={initialTab}
       />
     </div>
   );

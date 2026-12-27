@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
+import { FieldCommerceTripForm } from "@/components/m/field-commerce-trip-form";
 import { FieldDeliveryForm } from "@/components/m/field-delivery-form";
 import { FieldExpensesForm } from "@/components/m/field-expenses-form";
 import { FieldOperationsPanel } from "@/components/m/field-operations-panel";
@@ -19,16 +20,14 @@ import {
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { Vehicle } from "@/app/vehicles/actions";
+import {
+  isMiniAppTab,
+  MINI_APP_TABS,
+  type MiniAppTab,
+} from "@/lib/mini-app/tabs";
 import type { Supplier } from "@/lib/types";
 
-export const MINI_APP_TABS = [
-  "entry",
-  "operations",
-  "expenses",
-  "warehouse",
-  "orders",
-] as const;
-export type MiniAppTab = (typeof MINI_APP_TABS)[number];
+export { MINI_APP_TABS, type MiniAppTab };
 
 const TAB_META: Record<
   MiniAppTab,
@@ -38,6 +37,11 @@ const TAB_META: Record<
     label: "Внесення",
     title: "Польове внесення",
     description: "Закупівля і поїздка сировини одним збереженням",
+  },
+  commerce: {
+    label: "Комерційні перевезення",
+    title: "Комерційні перевезення",
+    description: "Комерційна поїздка: фрахт, пробіг і розрахунок прибутку",
   },
   expenses: {
     label: "Витрати",
@@ -61,10 +65,6 @@ const TAB_META: Record<
   },
 };
 
-function isMiniAppTab(value: string | null): value is MiniAppTab {
-  return !!value && (MINI_APP_TABS as readonly string[]).includes(value);
-}
-
 function readTabFromLocation(): MiniAppTab {
   if (typeof window === "undefined") return "entry";
   const raw = new URLSearchParams(window.location.search).get("tab");
@@ -81,6 +81,7 @@ type Props = {
   lastVehicleId: string | null;
   formReady: boolean;
   formError: string | null;
+  initialTab?: MiniAppTab;
 };
 
 export function MiniAppClient({
@@ -93,9 +94,10 @@ export function MiniAppClient({
   lastVehicleId,
   formReady,
   formError,
+  initialTab = "entry",
 }: Props) {
   const pathname = usePathname();
-  const [tab, setTab] = useState<MiniAppTab>("entry");
+  const [tab, setTab] = useState<MiniAppTab>(initialTab);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -162,6 +164,14 @@ export function MiniAppClient({
               lastVehicleId={lastVehicleId}
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="commerce" className="mt-0 space-y-4">
+          <FieldCommerceTripForm
+            accessName={accessName}
+            vehicles={vehicles}
+            lastVehicleId={lastVehicleId}
+          />
         </TabsContent>
 
         <TabsContent value="expenses" className="mt-0 space-y-4">

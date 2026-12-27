@@ -13,7 +13,11 @@ import {
   syncVehicleRepaymentExpenseToKeepin,
   type VehicleRepaymentExpenseKind,
 } from "@/lib/crm/keepincrm/sync-vehicle-repayment-expense";
-import { calculateTripMetrics } from "@/lib/trips/calc";
+import {
+  calculateTripMetrics,
+  type DistanceInputMode,
+  type DriverPayMode,
+} from "@/lib/trips/calc";
 import { tripFormSchema } from "@/lib/trips/schemas";
 import { TYPE_DEFAULTS } from "@/lib/trips/constants";
 import {
@@ -1582,6 +1586,8 @@ export type MiniAppOperation = {
 export type MiniAppTripOperation = {
   id: string;
   trip_date: string;
+  trip_type: string | null;
+  name: string | null;
   vehicle_name: string;
   start_odometer_km: number | null;
   end_odometer_km: number | null;
@@ -1589,6 +1595,8 @@ export type MiniAppTripOperation = {
   bags_count: number | null;
   fuel_cost_uah: number | null;
   total_costs_uah: number | null;
+  freight_uah: number | null;
+  profit_uah: number | null;
   access_name: string | null;
 };
 
@@ -1645,12 +1653,16 @@ export async function getMiniAppOperations(
       id,
       trip_start_date,
       trip_date,
+      trip_type,
+      name,
       start_odometer_km,
       end_odometer_km,
       distance_km,
       bags_count,
       fuel_cost_uah,
       total_costs_uah,
+      freight_uah,
+      profit_uah,
       vehicle:vehicles(name),
       created_by_access:mini_app_accesses(display_name)
     `
@@ -1715,6 +1727,8 @@ export async function getMiniAppOperations(
     return {
       id: String(row.id),
       trip_date: tripDate,
+      trip_type: row.trip_type != null ? String(row.trip_type) : null,
+      name: row.name != null ? String(row.name) : null,
       vehicle_name: vehicle?.name?.trim() || "Транспорт",
       start_odometer_km:
         row.start_odometer_km != null ? Number(row.start_odometer_km) : null,
@@ -1726,6 +1740,8 @@ export async function getMiniAppOperations(
         row.fuel_cost_uah != null ? Number(row.fuel_cost_uah) : null,
       total_costs_uah:
         row.total_costs_uah != null ? Number(row.total_costs_uah) : null,
+      freight_uah: row.freight_uah != null ? Number(row.freight_uah) : null,
+      profit_uah: row.profit_uah != null ? Number(row.profit_uah) : null,
       access_name: access?.display_name?.trim() || null,
     };
   });
@@ -1845,4 +1861,160 @@ export async function getMiniAppShipmentQueue(): Promise<
     ok: true,
     queue: mergeShipmentQueueByGlobalRank(localOrders, crmOrders),
   };
+}
+
+export type FieldCommerceTripInput = {
+  name: string;
+  tripStartDate: string;
+  tripEndDate: string;
+  vehicleId: string;
+  distanceInputMode: DistanceInputMode;
+  startOdometerKm: number | null;
+  endOdometerKm: number | null;
+  totalDistanceKm: number | null;
+  fuelConsumptionLPer100km: number | null;
+  fuelPriceUahPerL: number | null;
+  depreciationUahPerKm: number | null;
+  daysCount: number;
+  dailyTaxesUah: number | null;
+  freightUah: number | null;
+  driverPayMode: DriverPayMode;
+  driverPayUah: number | null;
+  driverPayUahPerDay: number | null;
+  driverPayPercentOfFreight: number | null;
+  extraCostsUah: number | null;
+  notes: string | null;
+  submissionKey?: string | null;
+};
+
+export async function createFieldCommerceTrip(
+  input: FieldCommerceTripInput
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireMiniAppAccess();
+  if (!auth.ok) return { ok: false, error: auth.error };
+
+  const parsed = tripFormSchema.safeParse({
+    name: input.name ?? "",
+    trip_start_date: input.tripStartDate ?? "",
+    trip_end_date: input.tripEndDate ?? "",
+    vehicle_id: input.vehicleId,
+    trip_type: "commerce",
+    distance_input_mode: input.distanceInputMode ?? "odometer",
+    start_odometer_km: input.startOdometerKm,
+    end_odometer_km: input.endOdometerKm,
+    total_distance_km: input.totalDistanceKm,
+    fuel_consumption_l_per_100km: input.fuelConsumptionLPer100km,
+    fuel_price_uah_per_l: input.fuelPriceUahPerL,
+    depreciation_uah_per_km: input.depreciationUahPerKm,
+    days_count: input.daysCount,
+    daily_taxes_uah: input.dailyTaxesUah,
+    freight_uah: input.freightUah,
+    driver_pay_mode: input.driverPayMode ?? "per_trip",
+    driver_pay_uah: input.driverPayUah,
+    driver_pay_uah_per_day: input.driverPayUahPerDay,
+    driver_pay_percent_of_freight: input.driverPayPercentOfFreight,
+    extra_costs_uah: input.extraCostsUah,
+    bags_count: null,
+    notes: input.notes,
+  });
+
+  if (!parsed.success) {
+    const first = parsed.error.flatten().fieldErrors;
+    const msg =
+      first.total_distance_km?.[0] ??
+      first.end_odometer_km?.[0] ??
+      first.name?.[0] ??
+      first.trip_start_date?.[0] ??
+      first.trip_end_date?.[0] ??
+      first.vehicle_id?.[0] ??
+      first.trip_type?.[0] ??
+      parsed.error.message;
+    return { ok: false, error: msg };
+  }
+
+  const supabase = createServiceRoleClient();
+  const { data: vehicle, error: vehicleError } = await supabase
+    .from("vehicles")
+    .select("id")
+    .eq("id", input.vehicleId)
+    .maybeSingle();
+  if (vehicleError || !vehicle) {
+    return { ok: false, error: "Оберіть транспорт" };
+  }
+
+  const d = parsed.data;
+  let metrics;
+  try {
+    metrics = calculateTripMetrics({ ...d, user_id: auth.access.created_by });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Помилка розрахунку поїздки",
+    };
+  }
+
+  const submissionKey = normalizeSubmissionKey(input.submissionKey);
+  if (!submissionKey) {
+    return {
+      ok: false,
+      error: "Оновіть сторінку Mini App і збережіть ще раз (немає ключа submit).",
+    };
+  }
+
+  const claim = await claimMiniAppSubmissionKey({
+    supabase,
+    accessId: auth.access.id,
+    submissionKey,
+  });
+  if (!claim.ok) return { ok: false, error: claim.error };
+  if (!claim.claimed) {
+    return { ok: true };
+  }
+
+  const { error: tripError } = await supabase.from("trips").insert({
+    user_id: auth.access.created_by,
+    vehicle_id: d.vehicle_id,
+    name: d.name ?? null,
+    trip_date: d.trip_start_date,
+    trip_start_date: d.trip_start_date,
+    trip_end_date: d.trip_end_date,
+    trip_type: "commerce",
+    start_odometer_km: d.start_odometer_km ?? null,
+    end_odometer_km: d.end_odometer_km ?? null,
+    total_distance_km: d.total_distance_km ?? null,
+    fuel_consumption_l_per_100km: d.fuel_consumption_l_per_100km ?? null,
+    fuel_price_uah_per_l: d.fuel_price_uah_per_l ?? null,
+    depreciation_uah_per_km: d.depreciation_uah_per_km ?? null,
+    days_count: d.days_count,
+    daily_taxes_uah: d.daily_taxes_uah ?? 150,
+    freight_uah: d.freight_uah ?? 0,
+    driver_pay_mode: d.driver_pay_mode,
+    driver_pay_uah: d.driver_pay_uah ?? 0,
+    driver_pay_uah_per_day: d.driver_pay_uah_per_day ?? 0,
+    driver_pay_percent_of_freight: d.driver_pay_percent_of_freight ?? null,
+    extra_costs_uah: d.extra_costs_uah ?? 0,
+    bags_count: null,
+    notes: d.notes ?? null,
+    distance_km: metrics.distance_km,
+    fuel_used_l: metrics.fuel_used_l,
+    fuel_cost_uah: metrics.fuel_cost_uah,
+    depreciation_cost_uah: metrics.depreciation_cost_uah,
+    taxes_cost_uah: metrics.taxes_cost_uah,
+    driver_cost_uah: metrics.driver_cost_uah,
+    total_costs_uah: metrics.total_costs_uah,
+    profit_uah: metrics.profit_uah,
+    profit_per_km_uah: metrics.profit_per_km_uah,
+    roi_percent: metrics.roi_percent,
+    created_by_access_id: auth.access.id,
+  });
+
+  if (tripError) {
+    console.error("Mini App commerce trip insert:", tripError);
+    return { ok: false, error: "Не вдалося зберегти комерційну поїздку" };
+  }
+
+  revalidatePath("/trips");
+  revalidatePath("/m");
+
+  return { ok: true };
 }

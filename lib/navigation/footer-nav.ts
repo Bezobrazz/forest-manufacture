@@ -108,6 +108,7 @@ export const FOOTER_NAV_SECTIONS: FooterNavSection[] = [
         href: "/m",
         items: [
           { href: "/m", label: "Внесення" },
+          { href: "/m?tab=commerce", label: "Комерційні перевезення" },
           { href: "/m?tab=operations", label: "Операції" },
           { href: "/m?tab=expenses", label: "Витрати" },
           { href: "/m?tab=warehouse", label: "Склад" },
