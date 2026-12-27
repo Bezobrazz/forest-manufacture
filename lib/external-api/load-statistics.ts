@@ -6,6 +6,13 @@ import {
   type AnalyticsSnapshot,
 } from "@/lib/ai/analytics-snapshot";
 import type { DatePeriod } from "@/lib/external-api/period";
+import { fetchNbuEurRate } from "@/lib/exchange/nbu-rates";
+import {
+  buildStatisticsFractionExport,
+  STATISTICS_FRACTION_COST_DEFAULTS,
+  toStatisticsFractionRecommendedPrices,
+  type StatisticsFractionRecommendedPrices,
+} from "@/lib/statistics/fraction-cost";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type {
   Employee,
@@ -117,20 +124,59 @@ export async function loadExternalStatisticsPageData(): Promise<StatisticsPageDa
   };
 }
 
+export type ExternalSnapshotPayload = AnalyticsSnapshot & {
+  fractionRecommendedPrices: StatisticsFractionRecommendedPrices;
+};
+
+const FALLBACK_EUR_UAH_RATE = 48.43;
+
+async function loadEurUahRate(): Promise<number> {
+  try {
+    const snapshot = await fetchNbuEurRate();
+    return snapshot.rate;
+  } catch {
+    return FALLBACK_EUR_UAH_RATE;
+  }
+}
+
 export async function loadExternalSnapshot(input: {
   period: DatePeriod;
   monthlyTaxesUah?: number;
   monthlyElectricityUah?: number;
   includeManagementSalaryInCost?: boolean;
-}): Promise<AnalyticsSnapshot> {
-  const data = await loadExternalStatisticsPageData();
-  const snapshot = buildAnalyticsSnapshot(data, {
+  markupPercent?: number;
+  eurAddPerBag?: number;
+}): Promise<ExternalSnapshotPayload> {
+  const [data, eurUahRate] = await Promise.all([
+    loadExternalStatisticsPageData(),
+    loadEurUahRate(),
+  ]);
+  const snapshotInput = {
     periodStart: input.period.from,
     periodEnd: input.period.to,
     periodLabel: input.period.label,
-    monthlyTaxesUah: input.monthlyTaxesUah,
-    monthlyElectricityUah: input.monthlyElectricityUah,
-    includeManagementSalaryInCost: input.includeManagementSalaryInCost,
+    monthlyTaxesUah:
+      input.monthlyTaxesUah ?? STATISTICS_FRACTION_COST_DEFAULTS.monthlyTaxesUah,
+    monthlyElectricityUah:
+      input.monthlyElectricityUah ??
+      STATISTICS_FRACTION_COST_DEFAULTS.monthlyElectricityUah,
+    includeManagementSalaryInCost:
+      input.includeManagementSalaryInCost ??
+      STATISTICS_FRACTION_COST_DEFAULTS.includeManagementSalaryInCost,
+  };
+  const snapshot = enforceSnapshotSize(
+    buildAnalyticsSnapshot(data, snapshotInput)
+  );
+  const fractionExport = buildStatisticsFractionExport(data, {
+    ...snapshotInput,
+    markupPercent: input.markupPercent,
+    eurAddPerBag: input.eurAddPerBag,
+    eurUahRate,
   });
-  return enforceSnapshotSize(snapshot);
+
+  return {
+    ...snapshot,
+    fractionRecommendedPrices:
+      toStatisticsFractionRecommendedPrices(fractionExport),
+  };
 }

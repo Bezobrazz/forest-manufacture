@@ -58,6 +58,14 @@ import {
 import { sumProductionRewardMetrics } from "@/lib/statistics/production-reward";
 import { resolveCostMetricsPeriod } from "@/lib/statistics/cost-metrics-period";
 import {
+  buildStatisticsFractionExport,
+  FINE_BARK_DISCOUNT_PERCENT,
+  FINE_BARK_PRODUCT_NAME,
+  MAIN_BARK_FRACTION_NAMES,
+  RAW_TRIP_ROLLING_MONTHS,
+  SCREENING_BARK_FRACTION_NAMES,
+} from "@/lib/statistics/fraction-cost";
+import {
   parseFixedOverheadSettings,
   parseMonthlyOverheadInput,
   serializeFixedOverheadSettings,
@@ -146,15 +154,8 @@ type SuggestedPriceMode = "markup_percent" | "eur_per_bag";
 
 type PeriodFilter = "year" | "month" | "week";
 
-/** Місяців у ковзному середньому доставки сировини, без поточного місяця. */
-const RAW_TRIP_ROLLING_MONTHS = 6;
 /** Запасний курс євро, якщо курс НБУ недоступний. */
 const FALLBACK_EUR_UAH_RATE = 48.43;
-/** Знижка експортної ціни дрібної кори від крупної і середньої. */
-const FINE_BARK_DISCOUNT_PERCENT = 15;
-const FINE_BARK_PRODUCT_NAME = "Кора Дрібна";
-const SCREENING_BARK_FRACTION_NAMES = ["Кора Відсів 1", "Кора Відсів 2"] as const;
-const MAIN_BARK_FRACTION_NAMES = ["Кора Крупна", "Кора Середня"] as const;
 
 type FractionExportRow = {
   id: string;
@@ -1256,13 +1257,29 @@ function StatisticsPageContent() {
     : (eurUahRate ?? FALLBACK_EUR_UAH_RATE);
   const suggestedPriceEurRateIsFallback = !nbuRatesLoading && eurUahRate == null;
 
-  const fractionCostBase =
-    costPerBagWithoutTripDelivery != null &&
-    rawTripDeliveryComparison?.rollingPerBag != null
-      ? costPerBagWithoutTripDelivery -
-        (currentPeriodCostMetrics.averageRewardPerBag ?? 0) +
-        rawTripDeliveryComparison.rollingPerBag
-      : null;
+  const statisticsFractionExport = buildStatisticsFractionExport(
+    {
+      shifts,
+      products,
+      expenses,
+      supplierDeliveries,
+      trips,
+      employees,
+      latestPackingBagPriceUah,
+    },
+    {
+      periodStart: periodStartStr,
+      periodEnd: periodEndStr,
+      monthlyTaxesUah,
+      monthlyElectricityUah,
+      includeManagementSalaryInCost,
+    }
+  );
+  const fractionCostByName = new Map(
+    statisticsFractionExport.groups.flatMap((group) =>
+      group.items.map((item) => [item.name, item.costPerBagUah] as const)
+    )
+  );
 
   const fractionExportRows = products
     .filter((product) => {
@@ -1275,7 +1292,7 @@ function StatisticsPageContent() {
     .sort((a, b) => a.name.localeCompare(b.name, "uk"))
     .map((product) => {
       const reward = Number(product.reward);
-      const costPerBag = fractionCostBase == null ? null : fractionCostBase + reward;
+      const costPerBag = fractionCostByName.get(product.name) ?? null;
       const priceWithMarkup =
         costPerBag == null
           ? null
@@ -1324,10 +1341,7 @@ function StatisticsPageContent() {
   );
   const fineBarkReward = Number(fineBarkProduct?.reward);
   const fineBarkRewardValue = Number.isFinite(fineBarkReward) ? fineBarkReward : null;
-  const fineBarkCost =
-    fractionCostBase == null || fineBarkRewardValue == null
-      ? null
-      : fractionCostBase + fineBarkRewardValue;
+  const fineBarkCost = fractionCostByName.get(FINE_BARK_PRODUCT_NAME) ?? null;
   const fineBarkPriceWithMarkup =
     fineBarkCost == null
       ? null

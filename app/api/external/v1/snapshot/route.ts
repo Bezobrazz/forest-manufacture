@@ -1,5 +1,6 @@
 import { loadExternalSnapshot } from "@/lib/external-api/load-statistics";
 import {
+  currentKyivMonthRange,
   parseDatePeriod,
   parseOptionalBoolean,
   parseOptionalNumber,
@@ -12,7 +13,11 @@ export const maxDuration = 60;
 export async function GET(request: Request) {
   return handleExternalApiGet(request, async () => {
     const url = new URL(request.url);
-    const period = parseDatePeriod(url.searchParams);
+    const period = parseDatePeriod(
+      url.searchParams,
+      new Date(),
+      currentKyivMonthRange()
+    );
     return loadExternalSnapshot({
       period,
       monthlyTaxesUah: parseOptionalNumber(url.searchParams, "monthlyTaxesUah"),
@@ -24,6 +29,8 @@ export async function GET(request: Request) {
         url.searchParams,
         "includeManagementSalaryInCost"
       ),
+      markupPercent: parseOptionalNumber(url.searchParams, "markupPercent"),
+      eurAddPerBag: parseOptionalNumber(url.searchParams, "eurAddPerBag"),
     });
   });
 }

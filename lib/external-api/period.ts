@@ -41,6 +41,17 @@ function daysBetweenInclusive(from: string, to: string): number {
   return Math.floor(ms / 86_400_000) + 1;
 }
 
+/** Поточний календарний місяць за київським календарем. */
+export function currentKyivMonthRange(now: Date = new Date()): DatePeriod {
+  const today = getKyivDateString(now);
+  const year = Number.parseInt(today.slice(0, 4), 10);
+  const month = Number.parseInt(today.slice(5, 7), 10);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const from = `${year}-${pad(month)}-01`;
+  const to = `${year}-${pad(month)}-${pad(lastDay)}`;
+  return { from, to, label: formatPeriodLabel(from, to) };
+}
+
 /** Поточний тиждень субота–п’ятниця за київським календарем. */
 export function currentKyivWeekRange(now: Date = new Date()): DatePeriod {
   const today = getKyivDateString(now);
@@ -62,9 +73,9 @@ function parseYmd(value: string | null, name: string): string | null {
 
 export function parseDatePeriod(
   searchParams: URLSearchParams,
-  now: Date = new Date()
+  now: Date = new Date(),
+  fallback: DatePeriod = currentKyivWeekRange(now)
 ): DatePeriod {
-  const fallback = currentKyivWeekRange(now);
   const from = parseYmd(searchParams.get("from"), "from") ?? fallback.from;
   const to = parseYmd(searchParams.get("to"), "to") ?? fallback.to;
 

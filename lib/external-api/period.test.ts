@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ExternalApiRequestError } from "./errors";
 import {
+  currentKyivMonthRange,
   currentKyivWeekRange,
   formatPeriodLabel,
   parseDatePeriod,
@@ -17,6 +18,13 @@ test("currentKyivWeekRange uses Saturday-Friday week", () => {
   const wednesday = currentKyivWeekRange(new Date("2026-12-23T10:00:00+02:00"));
   assert.equal(wednesday.from, "2026-12-19");
   assert.equal(wednesday.to, "2026-12-25");
+});
+
+test("currentKyivMonthRange uses the Kyiv calendar month", () => {
+  const period = currentKyivMonthRange(new Date("2026-12-27T10:00:00+02:00"));
+  assert.equal(period.from, "2026-12-01");
+  assert.equal(period.to, "2026-12-31");
+  assert.equal(period.label, "01.12.26–31.12.26");
 });
 
 test("parseDatePeriod defaults to current Kyiv week", () => {

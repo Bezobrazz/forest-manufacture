@@ -10,7 +10,8 @@ export const EXTERNAL_API_CATALOG = {
   },
   dates: {
     format: "YYYY-MM-DD",
-    defaultPeriod: "поточний тиждень субота–п’ятниця (Europe/Kyiv)",
+    defaultPeriod:
+      "snapshot — поточний місяць (Europe/Kyiv); зміни — поточний тиждень субота–п’ятниця",
     maxRangeDays: 366,
   },
   endpoints: [
@@ -22,13 +23,16 @@ export const EXTERNAL_API_CATALOG = {
     {
       method: "GET",
       path: "/api/external/v1/snapshot",
-      description: "Аналітичний snapshot за період: виробництво, собівартість, витрати, рейси",
+      description:
+        "Аналітичний snapshot за період і рекомендовані ціни продажу фракцій для внутрішнього ринку та експорту",
       query: [
         "from",
         "to",
         "monthlyTaxesUah",
         "monthlyElectricityUah",
         "includeManagementSalaryInCost",
+        "markupPercent",
+        "eurAddPerBag",
       ],
     },
     {
@@ -87,7 +91,8 @@ export function buildExternalOpenApi(baseUrl: string) {
       "/api/external/v1/snapshot": {
         get: {
           operationId: "getSnapshot",
-          summary: "Аналітичний snapshot за період",
+          summary:
+            "Snapshot за період і рекомендовані ціни фракцій як на /statistics?tab=cost",
           parameters: [
             { name: "from", in: "query", schema: { type: "string", format: "date" } },
             { name: "to", in: "query", schema: { type: "string", format: "date" } },
@@ -105,6 +110,16 @@ export function buildExternalOpenApi(baseUrl: string) {
               name: "includeManagementSalaryInCost",
               in: "query",
               schema: { type: "boolean" },
+            },
+            {
+              name: "markupPercent",
+              in: "query",
+              schema: { type: "number", minimum: 0 },
+            },
+            {
+              name: "eurAddPerBag",
+              in: "query",
+              schema: { type: "number", minimum: 0 },
             },
           ],
           responses: { "200": { description: "OK" } },
