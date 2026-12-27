@@ -1,10 +1,5 @@
 import type { StatisticsPageData } from "@/app/statistics/actions";
 import type { TripListItem } from "@/app/trips/actions";
-import {
-  buildAnalyticsSnapshot,
-  enforceSnapshotSize,
-  type AnalyticsSnapshot,
-} from "@/lib/ai/analytics-snapshot";
 import type { DatePeriod } from "@/lib/external-api/period";
 import { fetchNbuEurRate } from "@/lib/exchange/nbu-rates";
 import {
@@ -124,10 +119,6 @@ export async function loadExternalStatisticsPageData(): Promise<StatisticsPageDa
   };
 }
 
-export type ExternalSnapshotPayload = AnalyticsSnapshot & {
-  fractionRecommendedPrices: StatisticsFractionRecommendedPrices;
-};
-
 const FALLBACK_EUR_UAH_RATE = 48.43;
 
 async function loadEurUahRate(): Promise<number> {
@@ -146,7 +137,7 @@ export async function loadExternalSnapshot(input: {
   includeManagementSalaryInCost?: boolean;
   markupPercent?: number;
   eurAddPerBag?: number;
-}): Promise<ExternalSnapshotPayload> {
+}): Promise<StatisticsFractionRecommendedPrices> {
   const [data, eurUahRate] = await Promise.all([
     loadExternalStatisticsPageData(),
     loadEurUahRate(),
@@ -164,9 +155,6 @@ export async function loadExternalSnapshot(input: {
       input.includeManagementSalaryInCost ??
       STATISTICS_FRACTION_COST_DEFAULTS.includeManagementSalaryInCost,
   };
-  const snapshot = enforceSnapshotSize(
-    buildAnalyticsSnapshot(data, snapshotInput)
-  );
   const fractionExport = buildStatisticsFractionExport(data, {
     ...snapshotInput,
     markupPercent: input.markupPercent,
@@ -174,9 +162,5 @@ export async function loadExternalSnapshot(input: {
     eurUahRate,
   });
 
-  return {
-    ...snapshot,
-    fractionRecommendedPrices:
-      toStatisticsFractionRecommendedPrices(fractionExport),
-  };
+  return toStatisticsFractionRecommendedPrices(fractionExport);
 }
