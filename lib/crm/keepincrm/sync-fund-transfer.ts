@@ -17,6 +17,7 @@ import {
   mapKeepinTransferToLocalFields,
   updateKeepinFundTransfer,
 } from "@/lib/crm/keepincrm/payments";
+import { findUnlinkedBankTransferForKeepin } from "@/lib/crm/keepincrm/raw-material-fund-transfer";
 import type { FundTransfer, FundTransferSource } from "@/lib/types";
 
 const RECONCILE_LOOKBACK_DAYS = 120;
@@ -259,6 +260,32 @@ export async function upsertFundTransferFromKeepin(
     return data as FundTransfer;
   }
 
+  const bankMatch = await findUnlinkedBankTransferForKeepin(supabase, {
+    amount: input.amount,
+    atYmd: input.atYmd.slice(0, 10),
+    fromPurseId: input.fromPurseId,
+    toPurseId: input.toPurseId,
+  });
+
+  if (bankMatch) {
+    const { data, error } = await supabase
+      .from("fund_transfers")
+      .update({
+        ...row,
+        comment: row.comment ?? bankMatch.comment,
+        source: bankMatch.source,
+      })
+      .eq("id", bankMatch.id)
+      .select("*")
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return data as FundTransfer;
+  }
+
   const { data, error } = await supabase
     .from("fund_transfers")
     .insert([{ ...row, created_at: new Date().toISOString() }])
@@ -276,10 +303,38 @@ export async function deleteFundTransferByKeepinPaymentId(
   supabase: SupabaseClient,
   keepinPaymentId: number
 ): Promise<boolean> {
+  const { data: existing, error: existingError } = await supabase
+    .from("fund_transfers")
+    .select("id, bank_transaction_id")
+    .eq("keepin_payment_id", keepinPaymentId)
+    .maybeSingle();
+
+  if (existingError) {
+    throw new Error(existingError.message);
+  }
+
+  if (!existing) return false;
+
+  if (existing.bank_transaction_id) {
+    const { error } = await supabase
+      .from("fund_transfers")
+      .update({
+        keepin_payment_id: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existing.id);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return true;
+  }
+
   const { data, error } = await supabase
     .from("fund_transfers")
     .delete()
-    .eq("keepin_payment_id", keepinPaymentId)
+    .eq("id", existing.id)
     .select("id");
 
   if (error) {
@@ -342,7 +397,7 @@ export async function reconcileFundTransfersWithKeepin(
     const crmIds = new Set(transferItems.map((item) => item.id));
     const { data: localRows, error: localError } = await supabase
       .from("fund_transfers")
-      .select("id, keepin_payment_id, transferred_at")
+      .select("id, keepin_payment_id, transferred_at, bank_transaction_id")
       .not("keepin_payment_id", "is", null)
       .gte("transferred_at", `${sinceYmd}T00:00:00.000Z`);
 
@@ -353,6 +408,20 @@ export async function reconcileFundTransfersWithKeepin(
     for (const row of localRows ?? []) {
       const keepinPaymentId = row.keepin_payment_id as number;
       if (!crmIds.has(keepinPaymentId)) {
+        if (row.bank_transaction_id) {
+          const { error } = await supabase
+            .from("fund_transfers")
+            .update({
+              keepin_payment_id: null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", row.id);
+          if (error) {
+            throw new Error(error.message);
+          }
+          continue;
+        }
+
         const { error } = await supabase.from("fund_transfers").delete().eq("id", row.id);
         if (error) {
           throw new Error(error.message);

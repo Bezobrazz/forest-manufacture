@@ -465,10 +465,20 @@ function TransactionCard({ tx }: { tx: BankTransaction }) {
         return;
       }
 
+      const rawMaterialComment = /сировин/i.test(comment);
       toast.success("Додано до балансу Дубровиця", {
-        description: result.telegramSent
-          ? "Повідомлення надіслано в Telegram"
-          : "Запис збережено, але Telegram не надіслано",
+        description: [
+          result.telegramSent
+            ? "Повідомлення надіслано в Telegram"
+            : "Запис збережено, але Telegram не надіслано",
+          result.fundTransferSynced
+            ? "Переміщення на гаманець Петрович враховано"
+            : rawMaterialComment
+              ? "Переміщення на Петрович не вдалося зберегти"
+              : null,
+        ]
+          .filter(Boolean)
+          .join(". "),
       });
       setIsDialogOpen(false);
     } catch (error) {

@@ -1,6 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import {
+  syncRawMaterialFundTransfer,
+  unlinkRawMaterialFundTransfer,
+} from "@/lib/crm/keepincrm/raw-material-fund-transfer";
 import { createServerClient } from "@/lib/supabase/server";
 import { sendTelegramMessage } from "@/lib/telegram";
 import { formatDate, formatNumberWithUnit } from "@/lib/utils";
@@ -35,7 +39,12 @@ export type SubmitBankTxToDubrovytsiaInput = {
 };
 
 export type SubmitBankTxToDubrovytsiaResult =
-  | { ok: true; entry: DubrovytsiaBalanceEntry; telegramSent: boolean }
+  | {
+      ok: true;
+      entry: DubrovytsiaBalanceEntry;
+      telegramSent: boolean;
+      fundTransferSynced: boolean;
+    }
   | { ok: false; error: string };
 
 export type DubrovytsiaMutationResult =
@@ -86,6 +95,32 @@ function parseComment(value: string): string | null {
   const comment = value.trim();
   if (!comment) return null;
   return comment.slice(0, 1000);
+}
+
+async function syncFundTransferForEntry(
+  supabase: Awaited<ReturnType<typeof createServerClient>>,
+  entry: Pick<
+    DubrovytsiaBalanceEntry,
+    | "bank_transaction_id"
+    | "amount"
+    | "transaction_type"
+    | "transaction_date"
+    | "comment"
+  >
+): Promise<boolean> {
+  try {
+    const transfer = await syncRawMaterialFundTransfer(supabase, {
+      bankTransactionId: entry.bank_transaction_id,
+      amount: Number(entry.amount),
+      transactionType: entry.transaction_type,
+      transactionDate: entry.transaction_date,
+      comment: entry.comment,
+    });
+    return Boolean(transfer);
+  } catch (error) {
+    console.error("[dubrovytsia] fund transfer sync failed:", error);
+    return false;
+  }
 }
 
 export async function getDubrovytsiaBalanceEntries(): Promise<
@@ -211,9 +246,11 @@ export async function submitBankTransactionToDubrovytsia(
       entry.telegram_sent = true;
     }
 
+    const fundTransferSynced = await syncFundTransferForEntry(supabase, entry);
+
     revalidatePath("/expenses");
 
-    return { ok: true, entry, telegramSent };
+    return { ok: true, entry, telegramSent, fundTransferSynced };
   } catch (error) {
     console.error("[submitBankTransactionToDubrovytsia]", error);
     const message =
@@ -270,8 +307,11 @@ export async function createDubrovytsiaBalanceEntry(
       };
     }
 
+    const entry = inserted as DubrovytsiaBalanceEntry;
+    await syncFundTransferForEntry(supabase, entry);
+
     revalidatePath("/expenses");
-    return { ok: true, entry: inserted as DubrovytsiaBalanceEntry };
+    return { ok: true, entry };
   } catch (error) {
     console.error("[createDubrovytsiaBalanceEntry]", error);
     const message =
@@ -323,8 +363,11 @@ export async function updateDubrovytsiaBalanceEntry(
       };
     }
 
+    const entry = updated as DubrovytsiaBalanceEntry;
+    await syncFundTransferForEntry(supabase, entry);
+
     revalidatePath("/expenses");
-    return { ok: true, entry: updated as DubrovytsiaBalanceEntry };
+    return { ok: true, entry };
   } catch (error) {
     console.error("[updateDubrovytsiaBalanceEntry]", error);
     const message =
@@ -342,6 +385,19 @@ export async function deleteDubrovytsiaBalanceEntry(
     }
 
     const supabase = await createServerClient();
+    const { data: existing, error: existingError } = await supabase
+      .from("dubrovytsia_balance_entries")
+      .select("bank_transaction_id")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (existingError) {
+      return {
+        ok: false,
+        error: existingError.message ?? "Не вдалося видалити запис",
+      };
+    }
+
     const { error } = await supabase
       .from("dubrovytsia_balance_entries")
       .delete()
@@ -349,6 +405,17 @@ export async function deleteDubrovytsiaBalanceEntry(
 
     if (error) {
       return { ok: false, error: error.message ?? "Не вдалося видалити запис" };
+    }
+
+    if (existing?.bank_transaction_id) {
+      try {
+        await unlinkRawMaterialFundTransfer(
+          supabase,
+          existing.bank_transaction_id
+        );
+      } catch (syncError) {
+        console.error("[dubrovytsia] fund transfer unlink failed:", syncError);
+      }
     }
 
     revalidatePath("/expenses");

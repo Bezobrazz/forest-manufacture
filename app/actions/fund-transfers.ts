@@ -16,6 +16,7 @@ import {
   syncFundTransferToKeepin,
   syncFundTransferUpdateToKeepin,
 } from "@/lib/crm/keepincrm/sync-fund-transfer";
+import { backfillRawMaterialFundTransfers } from "@/lib/crm/keepincrm/raw-material-fund-transfer";
 import type { FundTransfer } from "@/lib/types";
 
 export type PullFundTransfersResult =
@@ -62,6 +63,13 @@ function normalizeComment(comment?: string | null): string | null {
 
 export async function getFundTransfers(): Promise<FundTransfer[]> {
   const supabase = await createServerClient();
+
+  try {
+    await backfillRawMaterialFundTransfers(supabase);
+  } catch (error) {
+    console.error("backfillRawMaterialFundTransfers:", error);
+  }
+
   const { data, error } = await supabase
     .from("fund_transfers")
     .select("*")

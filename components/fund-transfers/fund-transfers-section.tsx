@@ -10,6 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   getFundTransferDisplayComment,
   getFundTransferRouteLabel,
 } from "@/lib/crm/keepincrm/fund-transfer-config";
@@ -22,6 +29,10 @@ type FundTransfersSectionProps = {
 };
 
 const TRANSFERS_PER_PAGE = 5;
+const SYNC_FILTER_ALL = "all";
+const SYNC_FILTER_UNSYNCED = "unsynced";
+
+type SyncFilter = typeof SYNC_FILTER_ALL | typeof SYNC_FILTER_UNSYNCED;
 
 function parseTransferDate(value: string): Date {
   if (!value) return new Date();
@@ -34,6 +45,7 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
   const [transfers, setTransfers] = useState<FundTransfer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
+  const [syncFilter, setSyncFilter] = useState<SyncFilter>(SYNC_FILTER_ALL);
 
   const loadTransfers = useCallback(async () => {
     setIsLoading(true);
@@ -61,10 +73,16 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
 
   const filteredTransfers = useMemo(
     () =>
-      transfers.filter((transfer) =>
-        isDateInRange(parseTransferDate(transfer.transferred_at))
-      ),
-    [transfers, isDateInRange]
+      transfers.filter((transfer) => {
+        if (!isDateInRange(parseTransferDate(transfer.transferred_at))) {
+          return false;
+        }
+        if (syncFilter === SYNC_FILTER_UNSYNCED) {
+          return !transfer.keepin_payment_id;
+        }
+        return true;
+      }),
+    [transfers, isDateInRange, syncFilter]
   );
 
   const totalAmount = useMemo(
@@ -80,29 +98,46 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filteredTransfers.length]);
+  }, [filteredTransfers.length, syncFilter]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          {routeLabel} · дані з KeepinCRM
+          {routeLabel} · KeepinCRM і банківські транзакції на сировину
         </p>
-        <Button
-          variant="outline"
-          onClick={() => void loadTransfers()}
-          disabled={isLoading}
-          aria-busy={isLoading}
-        >
-          {isLoading ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Оновлення…
-            </>
-          ) : (
-            "Оновити з CRM"
-          )}
-        </Button>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <Select
+            value={syncFilter}
+            onValueChange={(value) => setSyncFilter(value as SyncFilter)}
+          >
+            <SelectTrigger className="h-10 w-full min-w-0 sm:w-[240px]">
+              <SelectValue placeholder="Синхронізація" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={SYNC_FILTER_ALL}>Усі переміщення</SelectItem>
+              <SelectItem value={SYNC_FILTER_UNSYNCED}>
+                Не синхронізовані з CRM
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            className="h-10 w-full sm:w-auto"
+            onClick={() => void loadTransfers()}
+            disabled={isLoading}
+            aria-busy={isLoading}
+          >
+            {isLoading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Оновлення…
+              </>
+            ) : (
+              "Оновити з CRM"
+            )}
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -117,6 +152,9 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
             </div>
             <p className="text-xs text-muted-foreground">
               {filteredTransfers.length} переміщень за період
+              {syncFilter === SYNC_FILTER_UNSYNCED
+                ? " · не синхронізовані з CRM"
+                : ""}
             </p>
           </div>
         </CardContent>
@@ -131,8 +169,9 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
       ) : filteredTransfers.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
-            Немає переміщень за обраний період. Створіть transfer у KeepinCRM між
-            цими гаманцями.
+            {syncFilter === SYNC_FILTER_UNSYNCED
+              ? "Немає несинхронізованих переміщень за обраний період."
+              : "Немає переміщень за обраний період. Створіть transfer у KeepinCRM між цими гаманцями або відправте банківську транзакцію з коментарем про сировину."}
           </CardContent>
         </Card>
       ) : (
@@ -151,7 +190,14 @@ export function FundTransfersSection({ isDateInRange }: FundTransfersSectionProp
                         <span className="font-medium">
                           {formatDate(transfer.transferred_at)}
                         </span>
-                        <Badge variant="secondary">CRM</Badge>
+                        <Badge variant="secondary">
+                          {transfer.bank_transaction_id ? "Банк" : "CRM"}
+                        </Badge>
+                        {!transfer.keepin_payment_id ? (
+                          <Badge variant="outline">
+                            Не синхронізовано з CRM
+                          </Badge>
+                        ) : null}
                       </div>
                       <div className="text-lg font-bold">
                         {formatNumberWithUnit(Number(transfer.amount), "₴")}

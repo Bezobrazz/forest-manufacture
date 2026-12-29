@@ -8,6 +8,7 @@ export interface FundTransfer {
   from_purse_id: number;
   to_purse_id: number;
   keepin_payment_id: number | null;
+  bank_transaction_id: string | null;
   source: FundTransferSource;
   created_at: string;
   updated_at: string;
