@@ -29,6 +29,27 @@ export const EXTERNAL_API_CATALOG = {
         "eurAddPerBag",
       ],
     },
+    {
+      method: "GET",
+      path: "/api/external/v1/shipments/queue",
+      description:
+        "Черга відвантажень: кількості за товарами і категоріями та загальна кількість",
+      query: [],
+    },
+    {
+      method: "GET",
+      path: "/api/external/v1/shipments/history",
+      description:
+        "Історія відвантажень за період: дати і кількості відвантаженого товару",
+      query: ["from", "to"],
+    },
+    {
+      method: "GET",
+      path: "/api/external/v1/shipments/calendar",
+      description:
+        "Календар прогнозу наступних відвантажень; productId і quantity дають ETA для додаткового замовлення",
+      query: ["productId", "quantity"],
+    },
   ],
 } as const;
 
@@ -41,7 +62,7 @@ export function buildExternalOpenApi(baseUrl: string) {
       title: "Forest Manufacture ERP External API",
       version: "1.0.0",
       description:
-        "Read-only рекомендовані ціни продажу фракцій. Усі запити потребують Authorization: Bearer.",
+        "Read-only API: рекомендовані ціни фракцій, кількості в черзі та історії відвантажень, календар прогнозу ETA. Усі запити потребують Authorization: Bearer.",
     },
     servers: [{ url: serverUrl }],
     security: [{ bearerAuth: [] }],
@@ -86,6 +107,43 @@ export function buildExternalOpenApi(baseUrl: string) {
               name: "eurAddPerBag",
               in: "query",
               schema: { type: "number", minimum: 0 },
+            },
+          ],
+          responses: { "200": { description: "OK" } },
+        },
+      },
+      "/api/external/v1/shipments/queue": {
+        get: {
+          operationId: "getShipmentQueue",
+          summary: "Кількості товарів у поточній черзі відвантажень",
+          responses: { "200": { description: "OK" } },
+        },
+      },
+      "/api/external/v1/shipments/history": {
+        get: {
+          operationId: "getShipmentHistory",
+          summary: "Дати і кількості відвантаженого товару за період",
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" } },
+            { name: "to", in: "query", schema: { type: "string", format: "date" } },
+          ],
+          responses: { "200": { description: "OK" } },
+        },
+      },
+      "/api/external/v1/shipments/calendar": {
+        get: {
+          operationId: "getShipmentCalendar",
+          summary: "Календар прогнозу наступних відвантажень",
+          parameters: [
+            {
+              name: "productId",
+              in: "query",
+              schema: { type: "integer", minimum: 1 },
+            },
+            {
+              name: "quantity",
+              in: "query",
+              schema: { type: "number", exclusiveMinimum: 0 },
             },
           ],
           responses: { "200": { description: "OK" } },
