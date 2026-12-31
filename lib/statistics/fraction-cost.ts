@@ -13,6 +13,7 @@ import {
 import {
   SUGGESTED_EUR_PER_BAG,
   SUGGESTED_PRICE_MARKUP_PERCENT,
+  convertEurToUah,
   convertUahToEur,
   suggestedSellingPriceFromEurPerBag,
   suggestedSellingPriceUah,
@@ -32,6 +33,11 @@ export const SCREENING_BARK_FRACTION_NAMES = [
   "Кора Відсів 2",
 ] as const;
 export const MAIN_BARK_FRACTION_NAMES = ["Кора Крупна", "Кора Середня"] as const;
+/** Знижка відпускної ціни відсіву відносно собівартості. */
+export const SCREENING_SALE_DISCOUNT_PERCENT = 17;
+/** Множник відпускної ціни відсіву: собівартість × 0.83. */
+export const SCREENING_SALE_PRICE_FACTOR =
+  (100 - SCREENING_SALE_DISCOUNT_PERCENT) / 100;
 /** Знижка експортної ціни дрібної кори від крупної і середньої. */
 export const FINE_BARK_DISCOUNT_PERCENT = 15;
 
@@ -137,6 +143,26 @@ export type StatisticsFractionRecommendedPrices = {
 const roundMoney = (value: number) => Math.round(value * 100) / 100;
 const roundEur = (value: number) => Math.round(value * 100) / 100;
 
+export function isScreeningBarkFraction(name: string): boolean {
+  return (SCREENING_BARK_FRACTION_NAMES as readonly string[]).includes(name);
+}
+
+/** Відпускна ціна відсіву: собівартість × 0.83, округлення вгору до цілої гривні. */
+export function screeningDomesticSalePriceUah(costPerBagUah: number): number {
+  return Math.ceil(costPerBagUah * SCREENING_SALE_PRICE_FACTOR);
+}
+
+/** Експортна ціна відсіву: відпускна + 0.06 €, округлення вгору до цілої гривні. */
+export function screeningExportSalePriceUah(
+  domesticSalePriceUah: number,
+  eurAddPerBag: number,
+  eurUahRate: number
+): number {
+  return Math.ceil(
+    domesticSalePriceUah + convertEurToUah(eurAddPerBag, eurUahRate)
+  );
+}
+
 function toEurPrice(
   uah: number | null,
   eurUahRate: number | null
@@ -149,7 +175,8 @@ function recommendedPricesForCost(
   costPerBagUah: number | null,
   markupPercent: number,
   eurAddPerBag: number,
-  eurUahRate: number | null
+  eurUahRate: number | null,
+  productName?: string
 ): Pick<
   StatisticsFractionExportItem,
   | "markupPercent"
@@ -158,19 +185,29 @@ function recommendedPricesForCost(
   | "exportPriceUah"
   | "exportPriceEur"
 > {
+  const useScreeningSalePrice =
+    productName != null && isScreeningBarkFraction(productName);
   const domesticPriceUah =
     costPerBagUah == null
       ? null
-      : suggestedSellingPriceUah(costPerBagUah, markupPercent);
+      : useScreeningSalePrice
+        ? screeningDomesticSalePriceUah(costPerBagUah)
+        : suggestedSellingPriceUah(costPerBagUah, markupPercent);
   const exportPriceUah =
-    costPerBagUah == null || eurUahRate == null
+    costPerBagUah == null || eurUahRate == null || domesticPriceUah == null
       ? null
-      : suggestedSellingPriceFromEurPerBag(
-          costPerBagUah,
-          eurAddPerBag,
-          eurUahRate,
-          markupPercent
-        );
+      : useScreeningSalePrice
+        ? screeningExportSalePriceUah(
+            domesticPriceUah,
+            eurAddPerBag,
+            eurUahRate
+          )
+        : suggestedSellingPriceFromEurPerBag(
+            costPerBagUah,
+            eurAddPerBag,
+            eurUahRate,
+            markupPercent
+          );
 
   return {
     markupPercent,
@@ -461,7 +498,8 @@ export function buildStatisticsFractionExport(
           costPerBagUah,
           itemMarkupPercent,
           eurAddPerBag,
-          eurUahRate
+          eurUahRate,
+          product.name
         ),
       };
     });

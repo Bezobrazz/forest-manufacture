@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { StatisticsPageData } from "@/app/statistics/actions";
-import { buildStatisticsFractionExport } from "./fraction-cost";
+import {
+  buildStatisticsFractionExport,
+  screeningDomesticSalePriceUah,
+  screeningExportSalePriceUah,
+} from "./fraction-cost";
 
 const data: StatisticsPageData = {
   shifts: [
@@ -123,14 +127,14 @@ test("buildStatisticsFractionExport matches statistics export groups", () => {
           {
             name: "Кора Відсів 1",
             costPerBagUah: 52,
-            domesticPriceUah: 71,
-            exportPriceUah: 74,
+            domesticPriceUah: 44,
+            exportPriceUah: 47,
           },
           {
             name: "Кора Відсів 2",
             costPerBagUah: 54,
-            domesticPriceUah: 73,
-            exportPriceUah: 76,
+            domesticPriceUah: 45,
+            exportPriceUah: 48,
           },
         ],
       },
@@ -164,4 +168,11 @@ test("buildStatisticsFractionExport matches statistics export groups", () => {
       },
     ]
   );
+});
+
+test("screening sale prices are 17% below cost and export adds 0.06 EUR", () => {
+  assert.equal(screeningDomesticSalePriceUah(105.89), 88);
+  assert.equal(screeningDomesticSalePriceUah(107.89), 90);
+  assert.equal(screeningExportSalePriceUah(88, 0.06, 50), 91);
+  assert.equal(screeningExportSalePriceUah(90, 0.06, 50), 93);
 });

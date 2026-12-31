@@ -64,6 +64,9 @@ import {
   MAIN_BARK_FRACTION_NAMES,
   RAW_TRIP_ROLLING_MONTHS,
   SCREENING_BARK_FRACTION_NAMES,
+  SCREENING_SALE_DISCOUNT_PERCENT,
+  screeningDomesticSalePriceUah,
+  screeningExportSalePriceUah,
 } from "@/lib/statistics/fraction-cost";
 import {
   parseFixedOverheadSettings,
@@ -158,12 +161,13 @@ type PeriodFilter = "year" | "month" | "week";
 const FALLBACK_EUR_UAH_RATE = 48.43;
 
 type FractionExportRow = {
-  id: string;
+  id: string | number;
   name: string;
   reward: number | null;
   costPerBag: number | null;
   markupUah: number | null;
   eurAddUah: number | null;
+  domesticPrice: number | null;
   exportPrice: number | null;
   note?: string;
 };
@@ -203,6 +207,7 @@ function FractionExportBlock({
   eurPerBag,
   eurUahRate,
   nbuRatesLoading,
+  variant = "markup",
 }: {
   title: string;
   rows: FractionExportRow[];
@@ -210,7 +215,10 @@ function FractionExportBlock({
   eurPerBag: number;
   eurUahRate: number | null;
   nbuRatesLoading: boolean;
+  variant?: "markup" | "screening";
 }) {
+  const isScreening = variant === "screening";
+
   return (
     <div className="rounded-lg border border-primary/15 bg-background/60 p-3">
       <p className="mb-2 text-sm font-medium">{title}</p>
@@ -220,19 +228,32 @@ function FractionExportBlock({
             <tr className="text-left text-xs text-muted-foreground">
               <th className="py-2 pr-3 font-normal">Фракція</th>
               <th className="py-2 pr-3 text-right font-normal">Собівартість</th>
-              <th className="py-2 pr-3 text-right font-normal">
-                Націнка {formatNumber(markupPercent)}%
+              {isScreening ? (
+                <th className="py-2 pr-3 text-right font-normal">
+                  Відпускна ціна −{formatNumber(SCREENING_SALE_DISCOUNT_PERCENT)}%
+                </th>
+              ) : (
+                <>
+                  <th className="py-2 pr-3 text-right font-normal">
+                    Націнка {formatNumber(markupPercent)}%
+                  </th>
+                  <th className="py-2 pr-3 text-right font-normal">
+                    {formatNumberWithUnit(eurPerBag, "€")}
+                  </th>
+                </>
+              )}
+              <th className="py-2 text-right font-normal">
+                {isScreening ? "Експортна ціна" : "Експорт"}
               </th>
-              <th className="py-2 pr-3 text-right font-normal">
-                {formatNumberWithUnit(eurPerBag, "€")}
-              </th>
-              <th className="py-2 text-right font-normal">Експорт</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-3 text-muted-foreground">
+                <td
+                  colSpan={isScreening ? 4 : 5}
+                  className="py-3 text-muted-foreground"
+                >
                   Немає даних
                 </td>
               </tr>
@@ -255,20 +276,32 @@ function FractionExportBlock({
                       loading={nbuRatesLoading}
                     />
                   </td>
-                  <td className="py-2 pr-3 text-right tabular-nums">
-                    <EurWithUahReference
-                      uah={row.markupUah}
-                      eurUahRate={eurUahRate}
-                      loading={nbuRatesLoading}
-                    />
-                  </td>
-                  <td className="py-2 pr-3 text-right tabular-nums">
-                    <EurWithUahReference
-                      uah={row.eurAddUah}
-                      eurUahRate={eurUahRate}
-                      loading={nbuRatesLoading}
-                    />
-                  </td>
+                  {isScreening ? (
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      <EurWithUahReference
+                        uah={row.domesticPrice}
+                        eurUahRate={eurUahRate}
+                        loading={nbuRatesLoading}
+                      />
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        <EurWithUahReference
+                          uah={row.markupUah}
+                          eurUahRate={eurUahRate}
+                          loading={nbuRatesLoading}
+                        />
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        <EurWithUahReference
+                          uah={row.eurAddUah}
+                          eurUahRate={eurUahRate}
+                          loading={nbuRatesLoading}
+                        />
+                      </td>
+                    </>
+                  )}
                   <td className="py-2 text-right tabular-nums">
                     <EurWithUahReference
                       uah={row.exportPrice}
@@ -1293,32 +1326,44 @@ function StatisticsPageContent() {
     .map((product) => {
       const reward = Number(product.reward);
       const costPerBag = fractionCostByName.get(product.name) ?? null;
-      const priceWithMarkup =
+      const isScreening = (
+        SCREENING_BARK_FRACTION_NAMES as readonly string[]
+      ).includes(product.name);
+      const domesticPrice =
         costPerBag == null
           ? null
-          : suggestedSellingPriceUah(costPerBag, suggestedMarkupPercent);
+          : isScreening
+            ? screeningDomesticSalePriceUah(costPerBag)
+            : suggestedSellingPriceUah(costPerBag, suggestedMarkupPercent);
       const exportPrice =
-        costPerBag == null || eurUahRate == null
+        costPerBag == null || eurUahRate == null || domesticPrice == null
           ? null
-          : suggestedSellingPriceFromEurPerBag(
-              costPerBag,
-              suggestedEurPerBag,
-              eurUahRate,
-              suggestedMarkupPercent
-            );
+          : isScreening
+            ? screeningExportSalePriceUah(
+                domesticPrice,
+                suggestedEurPerBag,
+                eurUahRate
+              )
+            : suggestedSellingPriceFromEurPerBag(
+                costPerBag,
+                suggestedEurPerBag,
+                eurUahRate,
+                suggestedMarkupPercent
+              );
       return {
         id: product.id,
         name: product.name,
         reward,
         costPerBag,
         markupUah:
-          costPerBag == null || priceWithMarkup == null
+          costPerBag == null || domesticPrice == null
             ? null
-            : priceWithMarkup - costPerBag,
+            : domesticPrice - costPerBag,
         eurAddUah:
-          priceWithMarkup == null || exportPrice == null
+          domesticPrice == null || exportPrice == null
             ? null
-            : exportPrice - priceWithMarkup,
+            : exportPrice - domesticPrice,
+        domesticPrice,
         exportPrice,
       };
     });
@@ -1369,6 +1414,7 @@ function StatisticsPageContent() {
       fineBarkPriceWithMarkup == null || fineBarkExportPrice == null
         ? null
         : fineBarkExportPrice - fineBarkPriceWithMarkup,
+    domesticPrice: fineBarkPriceWithMarkup,
     exportPrice: fineBarkExportPrice,
     note:
       fineBarkRewardValue != null
@@ -2665,7 +2711,11 @@ function StatisticsPageContent() {
                 <p className="text-xs text-muted-foreground mb-3">
                   Собівартість мішка з ковзним середнім доставки за{" "}
                   {RAW_TRIP_ROLLING_MONTHS} попередніх місяців і винагородою
-                  фракції. Націнка {formatNumber(suggestedMarkupPercent)}% і
+                  фракції. Для відсіву відпускна ціна на{" "}
+                  {formatNumber(SCREENING_SALE_DISCOUNT_PERCENT)}% нижча за
+                  собівартість, округлення вгору до цілої гривні; експортна ціна —
+                  відпускна плюс {formatNumberWithUnit(suggestedEurPerBag, "€")}.
+                  Для інших фракцій націнка {formatNumber(suggestedMarkupPercent)}% і
                   надбавка {formatNumberWithUnit(suggestedEurPerBag, "€")}. Для
                   дрібної націнка {formatNumber(fineBarkMarkupPercent)}%:{" "}
                   {formatNumber(suggestedMarkupPercent)}% мінус{" "}
@@ -2680,6 +2730,7 @@ function StatisticsPageContent() {
                     eurPerBag={suggestedEurPerBag}
                     eurUahRate={suggestedPriceEurRate}
                     nbuRatesLoading={nbuRatesLoading}
+                    variant="screening"
                   />
                   <FractionExportBlock
                     title="Дрібна"
